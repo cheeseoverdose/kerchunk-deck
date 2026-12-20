@@ -18,6 +18,22 @@ test: all
 	$(BIN)/test_link
 	$(BIN)/test_smodem
 
+# The screens, drawn on the computer with a test map pack
+TNB = ../components/tnb
+APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/bal_svc.c ../main/tiles.c ../main/scr_map.c \
+	../main/scr_main.c ../main/scr_bal.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c
+TNBSRC = $(wildcard $(TNB)/ballistics/*.c $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
+SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include
+
+$(BIN)/sim: sim_main.c hw_host.c radio_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
+
+shots: $(BIN)/sim
+	python3 ../tools/mappack/build_mappack.py --synthetic --out /tmp/sdtest --min-zoom 9 --max-zoom 15 --bbox 175.50,-39.26,175.66,-39.14 > /dev/null
+	cd $(BIN)/.. && ./build/sim
+	python3 ppm2png.py $(BIN)/shots
+
 clean:
 	rm -rf $(BIN)
 .PHONY: all test clean

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Tramper Deck Authors
+# 16 MB: the app, the navigation engine's 2 MB (waypoints, courses, tracks), the rest a FAT area for messages
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x400000
+nav,      data, 0x40,    0x410000, 0x200000
+store,    data, fat,     0x610000, 0x9F0000
