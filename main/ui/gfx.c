@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The bitmaps are Spleen 2.1.0 by Frederic Cambus (BSD-2-Clause) and JetBrains Mono Bold, anti-aliased (OFL-1.1),
 // as converted for RadioFoundry (ui/fonts/*.inc, LICENSES/).
 #include "gfx.h"

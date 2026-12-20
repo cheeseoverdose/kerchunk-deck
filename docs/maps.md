@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 The Tramper Deck Authors -->
+<!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
 # Topo maps on the T-Deck
 
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the

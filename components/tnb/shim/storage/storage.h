@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The part of RadioFoundry's core/storage the navigation engine uses, on top of board.flash
 #ifndef STORAGE_H
 #define STORAGE_H

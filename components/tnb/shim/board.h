@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The part of RadioFoundry's board_t the navigation engine uses: its data flash. The T-Deck's is a raw partition
 // (main/tnb_glue.c); the host tools' is RAM.
 #ifndef BOARD_H

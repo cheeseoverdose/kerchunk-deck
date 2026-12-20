@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>

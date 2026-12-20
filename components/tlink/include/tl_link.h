@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The link: messages in and out, the speed header before every burst, the receiver choosing the next level in its
 // acknowledgement, selective repeat. It knows nothing of the radio chip: the radio task (the PHY) asks it what to send

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The shared state and the services behind the screens. Lock with app_lock() around anything another task changes.
 #ifndef APP_H
 #define APP_H
@@ -12,7 +12,7 @@
 #include "weather/weather.h"
 #include "ballistics/ballistics.h"
 
-#define APP_NAME "Tramper Deck"
+#define APP_NAME "Kerchunk Deck"
 #define APP_VERSION "0.1"
 
 // ---- Settings (saved in NVS) ----------------------------------------------------------------------------------------

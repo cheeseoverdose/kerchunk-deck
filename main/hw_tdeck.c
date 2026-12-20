@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // LilyGO T-Deck / T-Deck Plus (ESP32-S3, 16 MB flash, 8 MB PSRAM). Pins from LilyGO's published board definition:
 // one SPI bus (SCK 40, MOSI 41, MISO 38) for the ST7789 (CS 12, DC 11), the microSD (CS 39) and the SX1262 (CS 9);

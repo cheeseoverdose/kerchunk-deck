@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Home, navigation, messages, stations, weather, radio and settings screens
 #include "app.h"
 #include "ui/ui.h"

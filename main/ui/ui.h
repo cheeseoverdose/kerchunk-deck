@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Screens on a stack, the status bar, lists, editors and pickers. Keys come from hw_key(): the trackball moves and
 // presses (OK), a long press or $ opens a screen's menu, Enter is OK and Backspace is Back.
 #ifndef UI_H

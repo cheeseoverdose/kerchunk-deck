@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 The Tramper Deck Authors
+# Copyright (c) 2026 The Kerchunk Deck Authors
 idf_component_register(
     SRCS app_main.c hw_tdeck.c radio_tdeck.c tnb_glue.c app_common.c gps.c aprs_svc.c bal_svc.c tiles.c
          scr_map.c scr_main.c scr_bal.c ui/gfx.c ui/ui.c

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The radio on a computer: the real link (tl_link) with nothing on the air; tests hand it frames directly
 #include "app.h"
 #include <string.h>

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 The Tramper Deck Authors
+# Copyright (c) 2026 The Kerchunk Deck Authors
 # Host tests: make -C host test
 CC ?= gcc
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The shared level end to end, both ways, through models of the two radios:
 //  T-Deck -> DM-32UV: the SX1262's GFSK (BT 0.5, +-4 kHz, a frequency offset), an FM receiver's audio (optional

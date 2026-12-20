@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The ballistics calculator's state, saved profiles and the solution, on the Tramper Nav Basic engine (ball_solve,
 // the ammo and scope tables) so the T-Deck and the DM-32UV give the same answers.
 #include "app.h"

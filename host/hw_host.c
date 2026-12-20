@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The T-Deck's hardware on a computer: a frame in RAM, keys from a script, a fake GPS, settings in RAM
 #include "hw.h"
 #include <stdio.h>

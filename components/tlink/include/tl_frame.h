@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
-// Tramper link: the frames every radio on the channel shares (docs/air-link.md). This part is all a radio needs to
+// Kerchunk link: the frames every radio on the channel shares (docs/air-link.md). This part is all a radio needs to
 // talk on the shared level (the DM-32UV's): the levels, the speed header, data blocks, Manchester coding, CRC and
 // Reed-Solomon. The link state machine (tl_link.h) is the T-Deck's and builds on it.
 #ifndef TL_FRAME_H

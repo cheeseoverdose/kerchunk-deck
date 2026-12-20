@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 The Tramper Deck Authors -->
+<!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
 # Modules from Tramper Nav Basic
 
 The folders `ballistics/`, `navigate/`, `aprs/`, `position/` and `weather/` are unchanged copies of the same files in

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The shared level as audio: a software modem for radios that make and hear FSK through their FM audio path at
 // 8000 samples a second (the DM-32UV). Integer only. 2000 chips a second, 4 samples a chip; Manchester keeps it clear

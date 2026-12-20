@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Draws the T-Deck's screens on a computer, with a walk from a fake GPS, a few stations and messages heard, and the
 // test map pack: host/build/shots/*.ppm (make -C host shots turns them into PNGs)
 #include "app.h"

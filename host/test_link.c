@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The link over a simulated channel: stations with a signal level between each pair, packets with their real air
 // time, half duplex, collisions (6 dB capture), a success chance that falls off around each level's sensitivity and

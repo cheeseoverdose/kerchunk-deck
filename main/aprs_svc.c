@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // APRS over the link, the way the DM-32UV's firmware does it on its T-Deck channel: AX.25 UI frames (no FCS: the
 // link's CRC and Reed-Solomon cover them) carried as TL_PT_AX25 on the calling level. Messages with numbers, acks and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // NMEA from the GPS into the navigation engine (the same nmea_parse and navigate_fix the DM-32UV uses)
 #include "app.h"
 #include "position/nmea.h"

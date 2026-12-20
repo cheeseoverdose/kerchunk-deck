@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Drawing into the 320 x 240 RGB565 frame: shapes, lines, text in the Spleen and JetBrains Mono bitmap fonts
 #ifndef GFX_H
 #define GFX_H

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The topo map tiles on the microSD card (docs/maps.md, written by tools/mappack/build_mappack.py):
 //   /maps/topo/<z>/<cx>_<cy>.tdp   one file per block of 64 x 64 Web Mercator tiles (cx = x / 64, cy = y / 64)

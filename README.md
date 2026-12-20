@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 The Tramper Deck Authors -->
-# Tramper Deck
+<!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
+# Kerchunk Deck
 
 Firmware for the LilyGO T-Deck and T-Deck Plus (433 MHz): Tramper Nav Basic's navigation and ballistics with full
 North Island Topo50 maps, and APRS messaging with DM-32UVs on a shared 70 cm channel. Between T-Decks, a short
@@ -34,7 +34,7 @@ SSTV and DMR can't be done: the T-Deck's radio chip doesn't do FM audio.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
    debug unit). If it doesn't appear, hold the trackball pressed in while you plug the cable in (or press the reset
    button on the side), then let go and connect again.
-3. Flash address `0x0`, file `tramper-deck.bin`, **Program**. Then press reset.
+3. Flash address `0x0`, file `kerchunk-deck.bin`, **Program**. Then press reset.
 
 This replaces whatever firmware is on it; LilyGO's or Meshtastic can always be flashed back.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 The Tramper Deck Authors
+# Copyright (c) 2026 The Kerchunk Deck Authors
 # 16 MB: the app, the navigation engine's 2 MB (waypoints, courses, tracks), the rest a FAT area for messages
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000

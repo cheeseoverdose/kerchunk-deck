@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The ballistics calculator: what to dial at the range, the setup, weather, wind, Coriolis, the dope chart and saved
 // profiles (the DM-32UV's calculator, laid out for the T-Deck's wide screen)
 #include "app.h"

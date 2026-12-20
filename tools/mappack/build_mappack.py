@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 The Tramper Deck Authors
+# Copyright (c) 2026 The Kerchunk Deck Authors
 """Build the T-Deck's North Island topo map pack.
 
 Fetches LINZ's Topo250 (zoomed out) and Topo50 (zoomed in) map tiles from the LINZ Data Service, keeps only the
@@ -145,7 +145,7 @@ class Fetcher:
         if not synthetic:
             import requests
             self.session = requests.Session()
-            self.session.headers["User-Agent"] = "tramper-deck-mappack/1"
+            self.session.headers["User-Agent"] = "kerchunk-deck-mappack/1"
 
     def get(self, layer, z, x, y):
         if self.synthetic:

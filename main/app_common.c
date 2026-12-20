@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Settings, time and the small formatting helpers the screens share
 #include "app.h"
 #include "navigate/nav_nz.h"

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 The Tramper Deck Authors -->
-# Tramper link: the air protocol
+<!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
+# Kerchunk link: the air protocol
 
-How Tramper Deck (the T-Deck) and Tramper Nav Basic (the DM-32UV) share a 70 cm channel, and how two T-Decks pick
+How Kerchunk Deck (the T-Deck) and Tramper Nav Basic (the DM-32UV) share a 70 cm channel, and how two T-Decks pick
 their speed. The reference code is `components/tlink` (MIT, plain C, no allocation in `tl_frame` and `tl_smodem`):
 `tl_frame.c` is everything a radio needs to be heard and to hear on the shared level, `tl_smodem.c` is the shared
 level as 8 kHz audio for radios without an FSK chip (the DM-32UV), and `tl_link.c` is the T-Deck's link state
@@ -134,7 +134,7 @@ Positions, messages and weather are the formats the DM-32UV already sends and pa
 
 On a branch of Tramper Nav Basic, behind a `CONFIG_` switch, and per its AGENTS.md:
 
-- a channel option "Tramper link" for a 70 cm channel (25 kHz, analog): on it, frames go through `tl_smodem` instead
+- a channel option "Kerchunk link" for a 70 cm channel (25 kHz, analog): on it, frames go through `tl_smodem` instead
   of the Bell 202 modem;
 - transmit: `tl_hdr_encode` (kind UI, level 0, top 0, one or two blocks) and `tl_blk_encode`, then `tl_smod_tx_*` into
   the prompt FIFO that carries the APRS tones now, with the lead-in the transmitter needs;

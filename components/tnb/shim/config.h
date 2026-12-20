@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // The build switches the Tramper Nav Basic modules read (their config.h), set for the T-Deck
 #ifndef CONFIG_H
 #define CONFIG_H

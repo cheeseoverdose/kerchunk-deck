@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // What the radio driver needs from hw_tdeck.c: the shared SPI bus
 #ifndef HW_TDECK_H
 #define HW_TDECK_H

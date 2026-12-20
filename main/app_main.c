@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 The Tramper Deck Authors
+// Copyright (c) 2026 The Kerchunk Deck Authors
 // Start-up: the hardware, the stored settings and data, the services, then the UI loop on this task
 #include "app.h"
 #include "ui/ui.h"

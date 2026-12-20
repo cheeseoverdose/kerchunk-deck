@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 The Tramper Deck Authors
+# Copyright (c) 2026 The Kerchunk Deck Authors
 import glob, os, sys
 from PIL import Image
 d = sys.argv[1]
