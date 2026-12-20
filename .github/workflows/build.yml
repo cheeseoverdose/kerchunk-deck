@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Kerchunk Deck Authors
+#
+# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, Bluetooth's parsers), then
+# the firmware with ESP-IDF, with no compiler warnings, and the image to download: kerchunk-deck.bin, one file to
+# flash at 0x0 (README.md, Flash it), with its parts, their offsets (flasher_args.json) and SHA-256 sums. The map pack
+# isn't built here: it needs LINZ's data and a key of your own (docs/maps.md)
+name: Build firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host tests
+    # The compiler the tests are written against (gcc 13, -Werror)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The link, the soft modem, Bluetooth's parsers
+        run: make -C host -j"$(nproc)" test
+
+  firmware:
+    name: Firmware (T-Deck)
+    needs: host
+    runs-on: ubuntu-24.04
+    # The ESP-IDF release the firmware is built and tested with (README.md, Build it)
+    container: espressif/idf:v5.5.7
+    env:
+      # Nothing from the component registry: the project's components and ESP-IDF's own are all it uses
+      IDF_COMPONENT_MANAGER: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, with no compiler warnings
+        shell: bash
+        run: |
+          set -o pipefail
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py build 2>&1 | tee build.log
+          if grep -E ": warning:" build.log; then
+            echo "::error::the build has compiler warnings (above)"
+            exit 1
+          fi
+      - name: The image
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py merge-bin
+          mkdir -p out
+          cp build/merged-binary.bin out/kerchunk-deck.bin
+          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/kerchunk_deck.bin \
+             build/flasher_args.json out/
+          cd out
+          sha256sum *.bin > SHA256SUMS
+          {
+            echo "### Kerchunk Deck ${GITHUB_SHA::7}"
+            echo
+            echo "| File | Bytes | SHA-256 |"
+            echo "|---|---:|---|"
+            for f in *.bin; do
+              echo "| $f | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+            done
+            echo
+            echo "Flash kerchunk-deck.bin at 0x0 (README.md, Flash it)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kerchunk-deck-firmware
+          path: out/
+          if-no-files-found: error

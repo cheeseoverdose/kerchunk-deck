@@ -31,6 +31,9 @@ SSTV and DMR can't be done: the T-Deck's radio chip doesn't do FM audio.
 
 ## Flash it (Windows, Chrome or Edge)
 
+GitHub builds every push: the newest image is in the repository's **Actions** tab, **Build firmware**, the newest
+run, download **kerchunk-deck-firmware** (a zip, signed in to GitHub). `kerchunk-deck.bin` in it is the one to flash.
+
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
    debug unit). If it doesn't appear, hold the trackball pressed in while you plug the cable in (or press the reset
@@ -55,6 +58,8 @@ marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 an
 
 ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The radio link, modem and Bluetooth
 tests and the screen drawings run on a PC: `make -C host test` and `make -C host shots` (needs zlib and Pillow).
+GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, then the
+firmware with ESP-IDF v5.5.7 and no compiler warnings, then the image and its parts with their SHA-256 sums.
 
 | Folder | |
 |---|---|
