@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Settings, time and the small formatting helpers the screens share
 #include "app.h"
+#include "bt.h"
 #include "navigate/nav_nz.h"
 #include "ui/gfx.h"
 #include <stdio.h>
@@ -58,6 +59,13 @@ uint8_t app_wx_mode(void)
 }
 
 bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
+
+void app_wx_sources(void)
+{
+	bt_dev_t k;
+	bt_dev(BT_KESTREL, &k);
+	weather_set_sources(k.on, app_wx_mode(), S.call);
+}
 
 // ---- Time ---------------------------------------------------------------------------------------------------------
 static uint32_t t_base, ms_base;

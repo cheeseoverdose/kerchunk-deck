@@ -65,6 +65,10 @@ void bal_load(void)
 		B = blob.b;
 }
 
+static uint32_t serial;
+void bal_changed(void) { serial++; }
+uint32_t bal_serial(void) { return serial; }
+
 void bal_save(void)
 {
 	static bal_blob_t blob;
@@ -95,7 +99,7 @@ static void env_now(ball_env_t *e, char *from, size_t n)
 				e->press_hpa10 = w.press_hpa10;
 			if (w.rh10 != WEATHER_U16_NONE)
 				e->rh = (uint8_t)(w.rh10 / 10);
-			snprintf(from, n, "%s", w.call[0] ? w.call : "Sensor");
+			snprintf(from, n, "%s", w.call[0] ? w.call : "Kestrel");
 		}
 	}
 	e->coriolis = B.coriolis && v.fix;

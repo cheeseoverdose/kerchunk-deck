@@ -7,6 +7,12 @@
 #define HW_H
 
 #include <stdint.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define EXT_BSS EXT_RAM_BSS_ATTR	// a big buffer only tasks use: in PSRAM, internal RAM kept for DMA and stacks
+#else
+#define EXT_BSS
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 

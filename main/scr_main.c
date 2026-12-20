@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Home, navigation, messages, stations, weather, radio and settings screens
 #include "app.h"
+#include "bt.h"
 #include "ui/ui.h"
 #include "navigate/nav_geo.h"
 #include "aprs/aprs_fmt.h"
@@ -49,14 +50,14 @@ void app_status_bar(const char *title)
 
 // ---- Home ---------------------------------------------------------------------------------------------------------
 LIST(home);
-enum { H_MAP, H_NAV, H_MSG, H_STA, H_BAL, H_WX, H_RADIO, H_SET, H_ABOUT, H_N };
+enum { H_MAP, H_NAV, H_MSG, H_STA, H_BAL, H_WX, H_RADIO, H_BT, H_SET, H_ABOUT, H_N };
 
 static int home_count(void *c) { (void)c; return H_N; }
 static void home_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const names[H_N] = { "Map", "Navigate", "Messages", "Stations heard", "Ballistics", "Weather",
-						 "Radio", "Settings", "About" };
+						 "Radio", "Bluetooth", "Settings", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", names[i]);
 	if (i == H_MSG && msg_unread())
 		snprintf(r->value, sizeof(r->value), "%d new", msg_unread());
@@ -68,6 +69,16 @@ static void home_row(void *c, int i, row_t *r)
 		snprintf(r->value, sizeof(r->value), "not found");
 	if (i == H_RADIO && R.present && !S.call[0])
 		snprintf(r->value, sizeof(r->value), "set callsign");
+	if (i == H_BT) {
+		int on = 0;
+		for (int k = 0; k < BT_ROLES; k++) {
+			bt_status_t st;
+			bt_status(k, &st);
+			on += st.state == BS_READY || st.state == BS_HEARING;
+		}
+		if (on)
+			snprintf(r->value, sizeof(r->value), "%d connected", on);
+	}
 }
 static void home_act(void *c, int i)
 {
@@ -80,6 +91,7 @@ static void home_act(void *c, int i)
 	case H_BAL: scr_ballistics_open(); break;
 	case H_WX: scr_weather_open(); break;
 	case H_RADIO: scr_radio_open(); break;
+	case H_BT: scr_bt_open(); break;
 	case H_SET: scr_settings_open(); break;
 	default: scr_about_open(); break;
 	}
@@ -380,7 +392,7 @@ static void scr_trip_open(void)
 
 // ---- Waypoints ----------------------------------------------------------------------------------------------------
 #define WMAX 500
-static struct {
+static EXT_BSS struct {
 	uint16_t num;
 	uint32_t dist;
 	char name[NAV_NAME_LEN + 1];
@@ -1002,7 +1014,7 @@ static void set_act(void *c, int i)
 	case S_KB: S.kb_light = S.kb_light ? 0 : 127; hw_kb_light(S.kb_light); break;
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
 	case S_BEEP: S.beep_msg = !S.beep_msg; break;
-	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); weather_set_sources(false, app_wx_mode(), S.call); break;
+	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); app_wx_sources(); break;
 	case S_DELMSG: ui_confirm("Delete every message?", "Delete", del_msgs, NULL); return;
 	case S_ABOUT: scr_about_open(); return;
 	default: return;

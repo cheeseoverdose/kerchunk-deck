@@ -4,6 +4,7 @@
 #include "app.h"
 #include "ui/ui.h"
 #include "tiles.h"
+#include "bt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -46,8 +47,9 @@ void app_main(void)
 	navigate_init(hw_ms());
 	weather_set_lock(app_lock, app_unlock);
 	weather_init();
-	weather_set_sources(false, app_wx_mode(), S.call);
 	bal_load();
+	bt_init();
+	app_wx_sources();
 	if (hw_sd_ok()) {
 		splash("Opening the map");
 		tiles_open(hw_sd_root());
@@ -61,6 +63,7 @@ void app_main(void)
 	uint32_t last = 0;
 	for (;;) {
 		ui_run_once();
+		scr_bt_poll();
 		if (hw_ms() - last > 500) {
 			last = hw_ms();
 			aprs_poll();

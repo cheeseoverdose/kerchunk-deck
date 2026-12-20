@@ -40,8 +40,9 @@ extern settings_t S;
 void settings_load(void);
 void settings_save(void);
 void app_mycall(char out[TL_CALL_LEN]);	// "ZL1ABC-7", or "" when not set
-bool app_bench(void);
-uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it			// a board for another band, tuned to 70 cm: low power only
+bool app_bench(void);			// a board for another band, tuned to 70 cm: low power only
+uint8_t app_wx_mode(void);		// S.aprs_wx as weather_set_sources takes it
+void app_wx_sources(void);		// the weather module's sources: the Kestrel DROP when it is on, APRS as set
 
 // ---- Time ---------------------------------------------------------------------------------------------------------
 uint32_t app_time(void);		// seconds since 2000-01-01 UTC, 0 until the GPS has given it
@@ -155,6 +156,8 @@ typedef struct {
 extern ballistics_state_t B;
 void bal_load(void);
 void bal_save(void);
+void bal_changed(void);			// B changed outside the calculator's screen (a rangefinder, a chronograph)
+uint32_t bal_serial(void);
 // The solution at the calculator's range: false when it can't be worked out
 typedef struct {
 	bool ok;
@@ -189,6 +192,9 @@ void scr_pointer_open(void);
 void scr_waypoints_open(void);
 void scr_weather_open(void);
 void scr_about_open(void);
+void scr_bt_open(void);			// Bluetooth devices
+void scr_chrono_open(void);		// the chronograph's string
+void scr_bt_poll(void);			// from the UI loop: new ranges and shots, pairing codes
 
 // Formatting
 void fmt_dist(char *b, int n, uint32_t m);	// "850 m", "12.4 km"

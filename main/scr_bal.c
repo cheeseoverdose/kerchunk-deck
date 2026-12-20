@@ -3,6 +3,7 @@
 // The ballistics calculator: what to dial at the range, the setup, weather, wind, Coriolis, the dope chart and saved
 // profiles (the DM-32UV's calculator, laid out for the T-Deck's wide screen)
 #include "app.h"
+#include "bt.h"
 #include "ui/ui.h"
 #include "ballistics/ammo.h"
 #include "ballistics/optics.h"
@@ -12,7 +13,7 @@
 
 static list_t bl;
 static bal_solution_t sol;
-enum { B_RANGE, B_PROFILE, B_HEAD1, B_CAL, B_LOAD, B_BC, B_MV, B_WEIGHT, B_SIGHT, B_ZERO, B_HEAD2, B_WXFROM, B_TEMP,
+enum { B_RANGE, B_PROFILE, B_HEAD1, B_CAL, B_LOAD, B_BC, B_MV, B_CHRONO, B_WEIGHT, B_SIGHT, B_ZERO, B_HEAD2, B_WXFROM, B_TEMP,
        B_PRESS, B_RH, B_WIND, B_WDIR, B_INCL, B_HEAD3, B_SCOPE, B_CLICK, B_COR, B_BEAR, B_DOPE, B_N };
 
 static void changed(void)
@@ -72,7 +73,8 @@ static int bal_count(void *c) { (void)c; return B_N; }
 static void bal_row(void *c, int i, row_t *r)
 {
 	(void)c;
-	static const char *const n[B_N] = { "Range", "Profile", "Firearm", "Calibre", "Load", "BC", "Velocity", "Bullet",
+	static const char *const n[B_N] = { "Range", "Profile", "Firearm", "Calibre", "Load", "BC", "Velocity",
+					    "  from the chronograph", "Bullet",
 					    "Sight height", "Zero", "Weather", "Weather from", "Temperature", "Pressure (here)",
 					    "Humidity", "Wind", "Wind from", "Incline", "Scope", "Scope", "Click",
 					    "Coriolis", "Bearing to target", "Dope chart" };
@@ -99,10 +101,18 @@ static void bal_row(void *c, int i, row_t *r)
 	case B_BC: snprintf(r->value, sizeof(r->value), "%u.%04u %s", p->rifle.bc / 10000, p->rifle.bc % 10000,
 			    p->rifle.drag == BALL_G7 ? "G7" : (p->rifle.drag == BALL_G1 ? "G1" : "shot")); break;
 	case B_MV: snprintf(r->value, sizeof(r->value), "%lu fps", (unsigned long)((uint32_t)p->rifle.mv_dms * 328084u / 1000000u)); break;
+	case B_CHRONO: {
+		bl_shot_t sh[BT_SHOTS];
+		bl_stats_t st;
+		if (bl_stats(sh, bt_shots(sh, BT_SHOTS), &st))
+			snprintf(r->value, sizeof(r->value), "%d shot%s, %ld fps", st.n, st.n == 1 ? "" : "s", (long)(st.avg10 + 5) / 10);
+		r->flags = ROW_DIM;
+		break;
+	}
 	case B_WEIGHT: snprintf(r->value, sizeof(r->value), "%u.%u gr", p->rifle.weight_dgr / 10, p->rifle.weight_dgr % 10); break;
 	case B_SIGHT: snprintf(r->value, sizeof(r->value), "%u mm", p->rifle.sight_mm10 / 10); break;
 	case B_ZERO: snprintf(r->value, sizeof(r->value), "%u m", p->rifle.zero_m); break;
-	case B_WXFROM: snprintf(r->value, sizeof(r->value), "%s", B.wx_live ? (live ? sol.weather_from : "Sensor (none now)") : "Typed"); break;
+	case B_WXFROM: snprintf(r->value, sizeof(r->value), "%s", B.wx_live ? (live ? sol.weather_from : "Live (none now)") : "Typed"); break;
 	case B_TEMP: snprintf(r->value, sizeof(r->value), "%d.%d" DEG "C", B.env.temp_c10 / 10, abs(B.env.temp_c10 % 10)); if (live) r->flags = ROW_DIM; break;
 	case B_PRESS: snprintf(r->value, sizeof(r->value), "%u hPa", B.env.press_hpa10 / 10); if (live) r->flags = ROW_DIM; break;
 	case B_RH: snprintf(r->value, sizeof(r->value), "%u%%", B.env.rh); if (live) r->flags = ROW_DIM; break;
@@ -325,6 +335,7 @@ static void bal_act(void *c, int i)
 		break;
 	case B_BC: ui_edit_num("BC", p->rifle.bc, 100, 20000, 1, 4, p->rifle.drag == BALL_G7 ? "G7" : "G1", e_bc, NULL); break;
 	case B_MV: ui_edit_num("Velocity", (int32_t)(p->rifle.mv_dms * 328084u / 1000000u), 300, 4900, 10, 0, "fps", e_mv, NULL); break;
+	case B_CHRONO: scr_chrono_open(); break;
 	case B_WEIGHT: ui_edit_num("Bullet weight", p->rifle.weight_dgr, 10, 8000, 10, 1, "grains", e_weight, NULL); break;
 	case B_SIGHT: ui_edit_num("Sight height", p->rifle.sight_mm10 / 10, 5, 120, 1, 0, "mm over the bore", e_sight, NULL); break;
 	case B_ZERO: ui_edit_num("Zero", p->rifle.zero_m, 10, 1000, 25, 0, "m", e_zero, NULL); break;
@@ -386,9 +397,10 @@ static void bal_enter(screen_t *s)
 static void bal_tick(screen_t *s)
 {
 	(void)s;
-	static uint32_t wx;
-	if (weather_serial() != wx) {	// a new weather reading: work it out again
+	static uint32_t wx, bs;
+	if (weather_serial() != wx || bal_serial() != bs) {	// a new weather reading, a range: work it out again
 		wx = weather_serial();
+		bs = bal_serial();
 		bal_solve(&sol);
 		ui_dirty();
 	}

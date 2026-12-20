@@ -246,17 +246,31 @@ static struct {
 	int max, mode;
 	void (*done)(const char *, void *);
 	void *ctx;
+	char hint[100];
 } ed;
+static char next_hint[100];
+
+void ui_edit_hint(const char *hint)
+{
+	snprintf(next_hint, sizeof(next_hint), "%s", hint);
+}
 
 static void ed_draw(screen_t *s)
 {
 	(void)s;
-	g_text(&F6, 8, UI_BAR + 8, ed.mode == ED_NUMBER ? "Type the number, Enter to keep it" : "Type, Enter to keep it", th.dim);
-	g_rect(6, UI_BAR + 26, LCD_W - 12, 4 + 18 * ((int)strlen(ed.buf) / 33 + 1) + 4, th.acc);
-	int lines = g_wrap(&F9, 12, UI_BAR + 31, LCD_W - 24, 6, ed.buf, th.fg);
+	int y = UI_BAR + 8;
+	if (ed.hint[0]) {
+		y += 12 * g_wrap(&F6, 8, y, LCD_W - 16, 3, ed.hint, th.dim);
+	} else {
+		g_text(&F6, 8, y, ed.mode == ED_NUMBER ? "Type the number, Enter to keep it" : "Type, Enter to keep it",
+		       th.dim);
+		y += 12;
+	}
+	y += 6;
+	g_rect(6, y, LCD_W - 12, 4 + 18 * ((int)strlen(ed.buf) / 33 + 1) + 4, th.acc);
+	g_wrap(&F9, 12, y + 5, LCD_W - 24, 6, ed.buf, th.fg);
 	int len = (int)strlen(ed.buf), col = len % 33, line = len / 33;
-	(void)lines;
-	g_fill(12 + col * F9.w, UI_BAR + 31 + line * 18, 2, 18, th.acc);	// cursor
+	g_fill(12 + col * F9.w, y + 5 + line * 18, 2, 18, th.acc);	// cursor
 	g_printf(&F6, 8, LCD_H - 30, th.dim, "%d of %d", len, ed.max);
 	g_text(&F6, 8, LCD_H - 16, "Backspace deletes, and on an empty line goes back", th.dim);
 }
@@ -314,6 +328,8 @@ void ui_edit_text(const char *title, const char *init, int maxlen, int mode, voi
 	ed.mode = mode;
 	ed.done = done;
 	ed.ctx = ctx;
+	snprintf(ed.hint, sizeof(ed.hint), "%s", next_hint);
+	next_hint[0] = 0;
 	ui_push(&ed.s);
 }
 

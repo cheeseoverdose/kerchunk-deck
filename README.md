@@ -7,9 +7,9 @@ North Island Topo50 maps, and APRS messaging with DM-32UVs on a shared 70 cm cha
 **speed header** opens every transmission and the receiving radio picks the speed for the next one, so a link runs
 as fast as the signal allows and drops back on its own when it fades.
 
-**Status: first version, not yet run on a T-Deck.** It builds for the ESP32-S3, its radio link and DM-32UV modem
-pass their simulations, and every screen has been drawn and checked on a computer. The DM-32UV's side of the shared
-level isn't built yet (see `docs/air-link.md` section 8).
+**Status: first version, not yet run on a T-Deck.** It builds for the ESP32-S3, its radio link, DM-32UV modem and
+Bluetooth parsing pass their tests, and every screen has been drawn and checked on a computer. The DM-32UV's side of
+the shared level is on Tramper Nav Basic's `kerchunk-link` branch.
 
 ## What it does
 
@@ -19,12 +19,13 @@ level isn't built yet (see `docs/air-link.md` section 8).
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |
-| Weather | from APRS weather stations heard (nearest within 30 km), into Home, the Weather page and the ballistics |
+| Weather | a Kestrel DROP over Bluetooth, else APRS weather stations heard (nearest within 30 km), into Home, the Weather page and the ballistics |
 | Ballistics | the DM-32UV's calculator and tables: every calibre and load, the scope list or your own turrets, zero, sight height, powder temperature, weather (live or typed), wind, incline, Coriolis and Eotvos from the GPS latitude, dope chart, 8 saved profiles |
+| Bluetooth | Kestrel DROP weather; FX Pocket Pro, V2 and D1 shots into a string with average, SD and spread, its average into the velocity; a rangefinder's range and angle into the calculator, after the T-Deck learns where it sends them (`docs/bluetooth.md`) |
 | Radio | the speed header and automatic levels from LoRa SF9 (0.3 kbit/s) to 15 kbit/s FSK; the shared 1 kbit/s level for DM-32UVs; listen before talk; nothing keyed over 2 minutes; frequency, power, calling level, fastest level, frequency trim, position beacons |
 | Other | night colours, keyboard light, battery, GPS auto-detect (u-blox M10 or L76K on the Plus) |
 
-Not yet: Bluetooth devices (Kestrel DROP, FX chronograph, rangefinder), Kerchunk mail over the link, sending pictures
+Not yet: Kerchunk mail over the link, sending pictures
 and files (the link carries them; no screens yet), the range simulator, the elevation page, a phone page over Wi-Fi.
 SSTV and DMR can't be done: the T-Deck's radio chip doesn't do FM audio.
 
@@ -52,16 +53,16 @@ marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 an
 
 ## Build it
 
-ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The radio link and modem tests and the
-screen drawings run on a PC: `make -C host test` and `make -C host shots` (needs zlib and Pillow).
+ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The radio link, modem and Bluetooth
+tests and the screen drawings run on a PC: `make -C host test` and `make -C host shots` (needs zlib and Pillow).
 
 | Folder | |
 |---|---|
-| `main/` | the firmware: hardware (`hw_tdeck.c`), SX1262 and the radio task (`radio_tdeck.c`), services, screens |
+| `main/` | the firmware: hardware (`hw_tdeck.c`), SX1262 and the radio task (`radio_tdeck.c`), Bluetooth (`bt_*.c`), services, screens |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | Tramper Nav Basic's navigation, ballistics, APRS, NMEA and weather modules, unchanged |
 | `tools/mappack/` | the map pack builder |
-| `docs/` | the air protocol, maps |
+| `docs/` | the air protocol, maps, Bluetooth devices |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`).

@@ -7,25 +7,31 @@ TL = ../components/tlink
 TLSRC = $(wildcard $(TL)/src/*.c)
 BIN = build
 
-all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem
+all: $(BIN)/test_rs $(BIN)/test_link $(BIN)/test_smodem $(BIN)/test_bt
 
 $(BIN)/%: %.c $(TLSRC) $(wildcard $(TL)/include/*.h)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -I$(TL)/include $< $(TLSRC) -lm -o $@
 
+$(BIN)/test_bt: test_bt.c ../main/bt_parse.c ../main/bt_parse.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -I../main test_bt.c ../main/bt_parse.c -lm -o $@
+
 test: all
 	$(BIN)/test_rs
 	$(BIN)/test_link
 	$(BIN)/test_smodem
+	$(BIN)/test_bt
 
 # The screens, drawn on the computer with a test map pack
 TNB = ../components/tnb
 APPSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/bal_svc.c ../main/tiles.c ../main/scr_map.c \
-	../main/scr_main.c ../main/scr_bal.c ../main/tnb_glue.c ../main/ui/gfx.c ../main/ui/ui.c
+	../main/scr_main.c ../main/scr_bal.c ../main/scr_bt.c ../main/bt_parse.c ../main/bt_core.c ../main/tnb_glue.c \
+	../main/ui/gfx.c ../main/ui/ui.c
 TNBSRC = $(wildcard $(TNB)/ballistics/*.c $(TNB)/navigate/*.c $(TNB)/aprs/*.c $(TNB)/position/*.c $(TNB)/weather/*.c)
 SIMFLAGS = -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -I../main -I../main/ui -I$(TNB) -I$(TNB)/shim -I$(TL)/include
 
-$(BIN)/sim: sim_main.c hw_host.c radio_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
+$(BIN)/sim: sim_main.c hw_host.c radio_host.c bt_host.c $(APPSRC) $(TNBSRC) $(TLSRC)
 	@mkdir -p $(BIN)
 	$(CC) $(SIMFLAGS) $^ -lz -lm -o $@
 

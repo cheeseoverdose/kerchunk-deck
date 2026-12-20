@@ -62,6 +62,7 @@ static inline void list_open(list_t *l) { l->s.sel = 0; l->s.top = 0; ui_push(&l
 // ---- Editors and pickers (each a screen of its own) ---------------------------------------------------------------
 enum { ED_TEXT, ED_UPPER, ED_NUMBER };
 void ui_edit_text(const char *title, const char *init, int maxlen, int mode, void (*done)(const char *, void *), void *ctx);
+void ui_edit_hint(const char *hint);	// the next ui_edit_text's line of help, in place of the usual one
 // A number shown with dec decimals (value 1234, dec 1: "123.4"); Up/Down step it, typing replaces it
 void ui_edit_num(const char *title, int32_t value, int32_t min, int32_t max, int32_t step, int dec, const char *unit,
 		 void (*done)(int32_t, void *), void *ctx);

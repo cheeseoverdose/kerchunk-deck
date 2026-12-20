@@ -12,7 +12,7 @@
 #include <stdlib.h>
 
 #define TOCALL "APZTDK"		// APZ: experimental software
-static msg_t msgs[MSG_MAX];	// newest first
+static EXT_BSS msg_t msgs[MSG_MAX];	// newest first
 static int nmsg;
 static station_t sta[STA_MAX];	// most recent first
 static int nsta;
