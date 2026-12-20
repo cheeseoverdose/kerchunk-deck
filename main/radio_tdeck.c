@@ -435,8 +435,7 @@ void radio_reconfigure(void)
 	tl_link_set_call(&LINK, call[0] ? call : "NOCALL");
 	tl_link_set_levels(&LINK, S.calling, S.top);
 	app_unlock();
-	if (task)
-		xTaskNotify(task, 0x100, eSetBits);
+	// the radio task sees the new frequency, power and calling level itself (cfg_seen)
 }
 
 static void radio_task(void *arg)
@@ -452,7 +451,7 @@ static void radio_task(void *arg)
 		app_unlock();
 		uint32_t bits = 0;
 		BaseType_t got = xTaskNotifyWait(0, 0xFFFFFFFFu, &bits, pdMS_TO_TICKS(wait ? wait : 1));
-		if (bits & 0x100u || cfg_seen != S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm) {
+		if (cfg_seen != S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm) {
 			cfg_seen = S.freq_hz + (uint32_t)S.calling + (uint32_t)S.power_dbm + (uint32_t)S.trim_cppm;
 			set_freq();
 			listen_calling();
@@ -501,11 +500,11 @@ static void radio_task(void *arg)
 
 int radio_send(const char *dst, uint8_t ptype, const uint8_t *data, uint32_t len, bool reliable)
 {
+	// No wake-up: the radio task looks at the queue at least every 50 ms, and a notification here would end a
+	// transmission or a block reception that is waiting on its own (DIO1) notification
 	app_lock();
 	int h = tl_link_send(&LINK, dst, ptype, data, len, reliable, hw_ms());
 	app_unlock();
-	if (task)
-		xTaskNotify(task, 0, eNoAction);
 	return h;
 }
 
