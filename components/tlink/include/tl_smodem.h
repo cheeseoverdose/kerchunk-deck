@@ -21,7 +21,13 @@
 #define TL_SMOD_RATE	8000
 #define TL_SMOD_SPC	4		// samples a chip
 // The most blocks one transmission holds (their chips are kept; the lead-in is made as it goes): a radio that sends
-// only short messages (APRS frames, 4 blocks at most) sets fewer before including this
+// only short messages (APRS frames, 4 blocks at most) sets fewer in a tl_config.h beside this file, so every file
+// that includes it sees the same
+#if defined(__has_include)
+#if __has_include("tl_config.h")
+#include "tl_config.h"
+#endif
+#endif
 #ifndef TL_SMOD_TX_BLOCKS
 #define TL_SMOD_TX_BLOCKS TL_MAX_BLK
 #endif
