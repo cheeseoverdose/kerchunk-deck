@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
-// Kerchunk link: the frames every radio on the channel shares (docs/air-link.md). This part is all a radio needs to
-// talk on the shared level (the DM-32UV's): the levels, the speed header, data blocks, Manchester coding, CRC and
-// Reed-Solomon. The link state machine (tl_link.h) is the T-Deck's and builds on it.
+// Kerchunk link: the frames every radio on the channel shares (the air protocol: Kerchunk Deck's docs/air-link.md).
+// This part is all a radio needs to talk on the shared level: the levels, the speed header, data blocks, Manchester
+// coding, CRC and Reed-Solomon. A radio with the faster levels adds the link state machine (Kerchunk Deck's tl_link.h)
+// on top. The same files are in Kerchunk Deck (components/tlink) and Tramper Nav Basic (core/klink): change both.
 #ifndef TL_FRAME_H
 #define TL_FRAME_H
 
@@ -12,7 +13,8 @@
 #include <stddef.h>
 
 // ---- Levels -----------------------------------------------------------------------------------------------------
-// The shared level is the calling level by default and the only one a DM-32UV has. The others are a ladder from the
+// The shared level is the calling level by default and the only one a radio with FSK through its FM audio path has
+// (it makes and hears the shared level with tl_smodem). The others are a ladder from the
 // most robust (LoRa SF9) to the fastest (15 kbit/s FSK); a link steps along it one rung at a time.
 enum {
 	TL_L_SHARED = 0,	// 2-FSK, Manchester, 2000 chips/s (1000 bit/s), +-4 kHz
@@ -33,7 +35,7 @@ typedef struct {
 	uint8_t sf;		// LoRa spreading factor
 	uint16_t preamble;	// a block's preamble: chips/bits (MANCH, FSK) or symbols (LoRa)
 	uint8_t max_blen;	// a block's most bytes on the air before Manchester (incl. Reed-Solomon)
-	int16_t sens_dbm;	// the signal it needs (estimate, T-Deck), dBm
+	int16_t sens_dbm;	// the signal it needs (estimate, an SX1262), dBm
 	uint32_t data_bps;	// what the user sees moved, roughly
 	const char *name;	// short, for the screen
 } tl_level_t;
@@ -49,7 +51,7 @@ int tl_rung(uint8_t level);
 #define TL_SYNC_BLK_WORD	0x7E19u		// block sync on the shared level, data word
 #define TL_SYNC_FSK		0x930B51DEu	// block sync on the FSK levels (32 bits, sent as is)
 #define TL_LORA_SYNC		0x12u		// LoRa sync word (private)
-#define TL_HDR_PREAMBLE		96		// chips of preamble before a header from a T-Deck (shared level)
+#define TL_HDR_PREAMBLE		96		// chips of preamble before a header from an SX1262 radio (shared level)
 #define TL_MANCH_GAP_CHIPS	32		// preamble before each shared-level block
 #define TL_FSK_PREAMBLE		48		// bits before each FSK block
 // A header sent on the LoRa calling level uses 8 symbols of preamble

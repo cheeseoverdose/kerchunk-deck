@@ -5,8 +5,8 @@
 #include <string.h>
 #include <ctype.h>
 
-// Sensitivities are conservative estimates for the T-Deck's SX1262 (about 6 dB noise figure); the shared level's is
-// for its +-4 kHz FSK as the SX1262 hears it. Real numbers come from bench tests.
+// Sensitivities are conservative estimates for an SX1262 (about 6 dB noise figure); the shared level's is for its
+// +-4 kHz FSK as the SX1262 hears it. Real numbers come from bench tests.
 const tl_level_t tl_levels[TL_L_COUNT] = {
 	[TL_L_SHARED] = { TL_MOD_MANCH, 2000, 4000, 0, TL_MANCH_GAP_CHIPS, 127, -116, 1000, "1k shared" },
 	[TL_L_LORA9]  = { TL_MOD_LORA, 20833, 0, 9, 8, 128, -134, 290, "LoRa 0.3k" },

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The shared level as audio: a software modem for radios that make and hear FSK through their FM audio path at
-// 8000 samples a second (the DM-32UV). Integer only. 2000 chips a second, 4 samples a chip; Manchester keeps it clear
+// 8000 samples a second. Integer only. 2000 chips a second, 4 samples a chip; Manchester keeps it clear
 // of the audio filters' low cut.
 //
 // Transmit: tl_smod_tx_* turns a header and its blocks into PCM, with a lead-in for the transmitter to settle and an
@@ -21,17 +21,17 @@
 #define TL_SMOD_RATE	8000
 #define TL_SMOD_SPC	4		// samples a chip
 // The most blocks one transmission holds (their chips are kept; the lead-in is made as it goes): a radio that sends
-// only short messages (the DM-32UV's APRS frames, 4 blocks at most) sets fewer before including this
+// only short messages (APRS frames, 4 blocks at most) sets fewer before including this
 #ifndef TL_SMOD_TX_BLOCKS
 #define TL_SMOD_TX_BLOCKS TL_MAX_BLK
 #endif
 #define TL_SMOD_MAX_BITS (32 + 16 * TL_HDR_LEN + TL_SMOD_TX_BLOCKS * (TL_MANCH_GAP_CHIPS + 32 + 16 * 127))
 
 typedef struct {
-	int16_t amp;		// PCM peak; the DM-32UV gives about 4 kHz deviation near 560
+	int16_t amp;		// PCM peak: the board's for about 4 kHz deviation
 	bool deemph;		// pre-shape for a transmitter with pre-emphasis
 	bool invert;		// flip the sign (a transmitter whose deviation runs the other way)
-	uint16_t leadin;	// chips of preamble first (the DM-32UV: 600, 300 ms)
+	uint16_t leadin;	// chips of preamble first, while the transmitter settles (600: 300 ms)
 } tl_smod_tx_cfg_t;
 
 typedef struct {
