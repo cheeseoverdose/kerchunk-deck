@@ -42,11 +42,10 @@ bool tl_smod_tx_begin(tl_smod_tx_t *t, const tl_smod_tx_cfg_t *cfg, const uint8_
 	t->cfg = *cfg;
 	if (nblk > TL_MAX_BLK || blen > 127)
 		return false;
-	uint32_t need = cfg->leadin + 32 + 16u * TL_HDR_LEN + nblk * (TL_MANCH_GAP_CHIPS + 32 + 16u * blen);
+	uint32_t need = 32 + 16u * TL_HDR_LEN + nblk * (TL_MANCH_GAP_CHIPS + 32 + 16u * blen);
 	if (need > TL_SMOD_MAX_BITS)
 		return false;
-	put_preamble(t, cfg->leadin);
-	put_word(t, tl_man_word16(TL_SYNC_HDR_WORD), 32);
+	put_word(t, tl_man_word16(TL_SYNC_HDR_WORD), 32);	// after the lead-in, which tl_smod_tx_read makes
 	put_chips(t, hdr, TL_HDR_LEN);
 	for (unsigned b = 0; b < nblk; b++) {
 		put_preamble(t, TL_MANCH_GAP_CHIPS);
@@ -59,7 +58,7 @@ bool tl_smod_tx_begin(tl_smod_tx_t *t, const tl_smod_tx_cfg_t *cfg, const uint8_
 
 uint32_t tl_smod_tx_samples(const tl_smod_tx_t *t)
 {
-	return t->nbits * TL_SMOD_SPC + 40;
+	return (t->cfg.leadin + t->nbits) * TL_SMOD_SPC + 40;
 }
 
 size_t tl_smod_tx_read(tl_smod_tx_t *t, int16_t *pcm, size_t n)
@@ -67,14 +66,19 @@ size_t tl_smod_tx_read(tl_smod_tx_t *t, int16_t *pcm, size_t n)
 	size_t o = 0;
 	while (o < n) {
 		int32_t x;
-		if (t->pos < t->nbits) {
-			unsigned v = (t->bits[t->pos >> 3] >> (7 - (t->pos & 7))) & 1u;
+		bool lead = t->lead < t->cfg.leadin;
+		if (lead || t->pos < t->nbits) {
+			// the lead-in: alternating chips, a 1 first; then the stored chips
+			unsigned v = lead ? (t->lead & 1u) ^ 1u : (t->bits[t->pos >> 3] >> (7 - (t->pos & 7))) & 1u;
 			if (t->cfg.invert)
 				v ^= 1u;
 			x = v ? t->cfg.amp : -t->cfg.amp;
 			if (++t->sub >= TL_SMOD_SPC) {
 				t->sub = 0;
-				t->pos++;
+				if (lead)
+					t->lead++;
+				else
+					t->pos++;
 			}
 		} else if (t->tail) {
 			t->tail--;

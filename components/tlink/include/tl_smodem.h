@@ -20,7 +20,12 @@
 
 #define TL_SMOD_RATE	8000
 #define TL_SMOD_SPC	4		// samples a chip
-#define TL_SMOD_MAX_BITS ((TL_HDR_PREAMBLE * 8) + 32 + 16 * TL_HDR_LEN + TL_MAX_BLK * (TL_MANCH_GAP_CHIPS + 32 + 16 * 127))
+// The most blocks one transmission holds (their chips are kept; the lead-in is made as it goes): a radio that sends
+// only short messages (the DM-32UV's APRS frames, 4 blocks at most) sets fewer before including this
+#ifndef TL_SMOD_TX_BLOCKS
+#define TL_SMOD_TX_BLOCKS TL_MAX_BLK
+#endif
+#define TL_SMOD_MAX_BITS (32 + 16 * TL_HDR_LEN + TL_SMOD_TX_BLOCKS * (TL_MANCH_GAP_CHIPS + 32 + 16 * 127))
 
 typedef struct {
 	int16_t amp;		// PCM peak; the DM-32UV gives about 4 kHz deviation near 560
@@ -33,6 +38,7 @@ typedef struct {
 	tl_smod_tx_cfg_t cfg;
 	uint8_t bits[(TL_SMOD_MAX_BITS + 7) / 8];
 	uint32_t nbits, pos;
+	uint32_t lead;		// lead-in chips sent so far
 	uint8_t sub;		// sample within the chip
 	int32_t lp;		// de-emphasis state
 	int32_t z[4];		// smoothing
@@ -40,7 +46,8 @@ typedef struct {
 } tl_smod_tx_t;
 
 // Builds the chip stream: lead-in, header (its sync and 24 bytes), then each block with its gap and sync.
-// blocks: nblk pointers to blen bytes (already encoded by tl_blk_encode). False if it doesn't fit
+// blocks: nblk pointers to blen bytes (already encoded by tl_blk_encode). False if it doesn't fit (more than
+// TL_SMOD_TX_BLOCKS blocks). cfg.amp may be changed between reads (a board's tones path gives it with each request)
 bool tl_smod_tx_begin(tl_smod_tx_t *t, const tl_smod_tx_cfg_t *cfg, const uint8_t hdr[TL_HDR_LEN],
 		      const uint8_t *const *blocks, unsigned nblk, unsigned blen);
 // Fills up to n samples; returns how many (0: done, key down)
