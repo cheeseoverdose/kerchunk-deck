@@ -130,16 +130,22 @@ An APRS frame is an AX.25 UI frame without its FCS (the block's CRC and parity c
 T-Deck (the DM-32UV keeps its own), the source, no digipeaters, control 0x03, PID 0xF0, then the information field.
 Positions, messages and weather are the formats the DM-32UV already sends and parses.
 
-## 8. What the DM-32UV needs (not built yet)
+## 8. The DM-32UV's side
 
-On a branch of Tramper Nav Basic, behind a `CONFIG_` switch, and per its AGENTS.md:
+Tramper Nav Basic's `kerchunk-link` branch (`CONFIG_KERCHUNK_LINK`, its `docs/spec/kerchunk-link.md`), with the same
+`tl_frame`, `tl_rs` and `tl_smodem` files in `core/klink` (only a copyright line differs; change both):
 
-- a channel option "Kerchunk link" for a 70 cm channel (25 kHz, analog): on it, frames go through `tl_smodem` instead
-  of the Bell 202 modem;
-- transmit: `tl_hdr_encode` (kind UI, level 0, top 0, one or two blocks) and `tl_blk_encode`, then `tl_smod_tx_*` into
-  the prompt FIFO that carries the APRS tones now, with the lead-in the transmitter needs;
-- receive: the FM receive audio already feeding the AFSK decoder into `tl_smod_rx_push`; headers and blocks decoded
-  with `tl_hdr_decode` and `tl_blk_decode`; a block of type 1 handed to the APRS receive path as a frame;
-- nothing on the screens changes: messages, acks, retries and positions are the APRS code it has;
-- bench checks first: the transmit polarity (`invert`), the PCM level for 4 kHz, whether the de-emphasis helps, the
-  receive path's hum, and the carrier against the IC-9700 with its GPS lock (the T-Deck has a frequency trim).
+- Tools > APRS > **Kerchunk link** On: APRS works on the link's channel (432.650 MHz until set, typed on the Frequency
+  row) instead of 144.575; Off: back to AFSK on APRS's frequency, as it was.
+- Transmit: each APRS frame alone in a UI burst on the shared level, from the frame's own source callsign to `QST`,
+  top level shared, no digipeater path in the frame; PCM through the board's `tx_pcm_start` (the path APRS's tones and
+  SSTV use) after APRS's TX delay as lead-in (300 ms, 600 chips), at 5/4 of APRS's level (4 kHz wanted, PCM about
+  558), 25 kHz. A frame of up to 330 bytes is up to 4 blocks; the longest burst is 5.4 s with a 1 s TX delay.
+- Receive: on the link's channel the receive path runs `tl_smod_rx` instead of the AFSK decoder; a UI header on the
+  shared level opens a burst, its type 1 blocks are put together and handed to APRS as frames off the air. ACKs,
+  DATA bursts and other levels are left alone.
+- The modem's state is borrowed from the RTOS heap while it sends or listens (about 2 KB each way).
+- Host tested both ways through the same radio models as `host/test_smodem.c`, and through the DM-32UV's radio core
+  (a beacon out, a T-Deck's message and position in, the ack back). Still for the bench: the deviation, the transmit
+  polarity (`invert`), whether its transmitter wants the de-emphasis, the receive path's hum on 70 cm, and the
+  carrier against the IC-9700 with its GPS lock (the T-Deck has a frequency trim).
