@@ -6,5 +6,5 @@ idf_component_register(
     INCLUDE_DIRS . ui
     REQUIRES tlink tnb esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_i2s
              esp_driver_sdspi esp_adc esp_timer fatfs nvs_flash sdmmc esp_partition esp_rom vfs log wear_levelling
-             bt esp_hw_support)
+             bt esp_hw_support tjpgd)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation)

@@ -173,8 +173,11 @@ uint16_t bal_click(void);
 const char *bal_scope_name(void);
 
 // ---- Maps ---------------------------------------------------------------------------------------------------------
-bool map_ready(void);			// a tile pack is on the card
-const char *map_info(void);
+bool map_ready(void);			// a tile pack is on the card (topo, aerial or both)
+const char *map_info(void);		// the topo pack's info line
+const char *map_aerial_info(void);	// the aerial pack's
+bool map_toggle_layer(void);		// topo <-> aerial photos (a toast says which, or what's missing)
+const char *map_layer_name(void);
 
 void ui_dirty_from_task(void);
 

@@ -978,13 +978,14 @@ void scr_radio_open(void)
 
 // ---- Settings -----------------------------------------------------------------------------------------------------
 LIST(setl);
-enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WX, S_HEAD, S_SD, S_MAP, S_DELMSG, S_ABOUT, S_N };
+enum { S_BRIGHT, S_KB, S_NIGHT, S_BEEP, S_WX, S_LAYER, S_HEAD, S_SD, S_MAP, S_AERIAL, S_DELMSG, S_ABOUT, S_N };
 static int set_count(void *c) { (void)c; return S_N; }
 static void set_row(void *c, int i, row_t *r)
 {
 	(void)c;
 	static const char *const n[S_N] = { "Brightness", "Keyboard light", "Night colors", "Beep for messages",
-					    "APRS weather", "Storage", "microSD card", "Map pack", "Delete all messages", "About" };
+					    "APRS weather", "Map shows", "Storage", "microSD card", "Map pack",
+					    "Aerial photos", "Delete all messages", "About" };
 	snprintf(r->label, sizeof(r->label), "%s", n[i]);
 	switch (i) {
 	case S_BRIGHT: snprintf(r->value, sizeof(r->value), "%u", S.brightness); break;
@@ -1000,7 +1001,9 @@ static void set_row(void *c, int i, row_t *r)
 			snprintf(r->value, sizeof(r->value), "none");
 		r->flags = ROW_DIM;
 		break;
+	case S_LAYER: snprintf(r->value, sizeof(r->value), "%s", map_layer_name()); break;
 	case S_MAP: snprintf(r->value, sizeof(r->value), "%.24s", map_info()); r->flags = ROW_DIM; break;
+	case S_AERIAL: snprintf(r->value, sizeof(r->value), "%.24s", map_aerial_info()); r->flags = ROW_DIM; break;
 	default: break;
 	}
 }
@@ -1015,6 +1018,7 @@ static void set_act(void *c, int i)
 	case S_NIGHT: S.night = !S.night; gfx_theme(S.night); break;
 	case S_BEEP: S.beep_msg = !S.beep_msg; break;
 	case S_WX: S.aprs_wx = (uint8_t)((S.aprs_wx + 1) % 3); app_wx_sources(); break;
+	case S_LAYER: map_toggle_layer(); return;
 	case S_DELMSG: ui_confirm("Delete every message?", "Delete", del_msgs, NULL); return;
 	case S_ABOUT: scr_about_open(); return;
 	default: return;

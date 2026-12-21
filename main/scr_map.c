@@ -25,6 +25,7 @@ static double cx, cy;		// the middle, world pixels at zoom zv
 static int zv = 14;		// the view's zoom (above the pack's top it magnifies)
 static int32_t clat, clon;	// the middle as lat/lon (1e-7)
 static const uint16_t SEA = RGB(206, 228, 242), LAND = RGB(238, 236, 226);
+static const uint16_t AERIAL_SEA = RGB(36, 60, 84);	// the sea beside the aerial photos
 
 static double world_n(int z) { return 256.0 * (double)(1u << z); }
 
@@ -135,8 +136,14 @@ static void draw_tiles(void)
 			}
 			bool empty;
 			const uint16_t *t = tiles_get((uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &empty);
+			bool aerial = tiles_layer() == TILES_AERIAL;
+			if (!t && aerial && zt >= tiles_layer_zmin(TILES_TOPO) && zt <= tiles_layer_zmax(TILES_TOPO)) {
+				// no photo here: the topo map, where there is one
+				bool e2;
+				t = tiles_get_from(TILES_TOPO, (uint8_t)zt, (uint32_t)tx, (uint32_t)ty, &e2);
+			}
 			if (!t) {
-				g_fill(sx, sy, size, size, empty ? SEA : LAND);
+				g_fill(sx, sy, size, size, empty ? (aerial ? AERIAL_SEA : SEA) : LAND);
 				continue;
 			}
 			if (f == 1) {
@@ -323,7 +330,11 @@ static void map_draw(screen_t *s)
 	draw_me(&v);
 	draw_info(&v);
 	draw_scale();
-	g_text_r(&F5, LCD_W - 3, LCD_H - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
+	if (tiles_layer() == TILES_AERIAL)	// LINZ's credit for its imagery, on a plate: grey on the photos is lost
+		g_text_plate(&F5, LCD_W - 3 - g_textw(&F5, "Sourced from LINZ. CC BY 4.0"), LCD_H - 9,
+			     "Sourced from LINZ. CC BY 4.0", RGB(240, 240, 240), RGB(40, 40, 40));
+	else
+		g_text_r(&F5, LCD_W - 3, LCD_H - 9, "LINZ CC BY 4.0", RGB(60, 60, 60));
 	g_noclip();
 	if (heard_mode)
 		g_text_plate(&F8, LCD_W / 2 - 24, MAP_Y + 16, "Heard", RGB(255, 255, 255), RGB(200, 100, 0));
@@ -346,6 +357,40 @@ static void mark_here(void)
 		ui_toast("Waypoint %03u marked", n);
 	else
 		ui_toast(panned ? "Couldn't mark it" : "Needs a GPS fix");
+}
+
+// The topo maps or the aerial photos, remembered across restarts
+static bool layer_loaded;
+
+static void layer_load(void)
+{
+	uint8_t l;
+	layer_loaded = true;
+	if (hw_kv_get("maplayer", &l, 1))
+		tiles_use(l);
+}
+
+bool map_toggle_layer(void)
+{
+	if (!layer_loaded)
+		layer_load();
+	int want = tiles_layer() == TILES_AERIAL ? TILES_TOPO : TILES_AERIAL;
+	if (!tiles_use(want)) {
+		ui_toast(want == TILES_AERIAL ? "No aerial photos on the card" : "No topo maps on the card");
+		return false;
+	}
+	uint8_t l = (uint8_t)want;
+	hw_kv_set("maplayer", &l, 1);
+	ui_toast(want == TILES_AERIAL ? "Aerial photos" : "Topo map");
+	ui_dirty();
+	return true;
+}
+
+const char *map_layer_name(void)
+{
+	if (!layer_loaded)
+		layer_load();
+	return tiles_layer() == TILES_AERIAL ? "Aerial photos" : "Topo";
 }
 
 static bool map_key(screen_t *s, int k)
@@ -373,6 +418,9 @@ static bool map_key(screen_t *s, int k)
 		return true;
 	case 'h': case 'H':
 		heard_mode = !heard_mode;
+		return true;
+	case 'a': case 'A':
+		map_toggle_layer();
 		return true;
 	case K_MENU:
 		scr_nav_menu();
@@ -402,10 +450,13 @@ void scr_map_open(bool heard)
 	scr.key = map_key;
 	scr.tick = map_tick;
 	heard_mode = heard;
+	if (!layer_loaded)
+		layer_load();
 	if (!panned)
 		center_on_me();
 	ui_push(&scr);
 }
 
-bool map_ready(void) { return tiles_ready(); }
-const char *map_info(void) { return tiles_info(); }
+bool map_ready(void) { return tiles_any(); }
+const char *map_info(void) { return tiles_layer_info(TILES_TOPO); }
+const char *map_aerial_info(void) { return tiles_layer_info(TILES_AERIAL); }

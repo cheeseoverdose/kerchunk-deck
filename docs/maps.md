@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
-# Topo maps on the T-Deck
+# Maps on the T-Deck: topo and aerial photos
 
 The map draws LINZ's Topo50 maps (zoom 13 to 15, about 3.8 m a pixel at the closest) and Topo250 (zoom 8 to 12) for the
 North and South Islands (Stewart Island included) from the microSD card. Zooming in past 15 magnifies the Topo50 tiles
-twice more.
+twice more. With the aerial pack on the card too, `a` on the map (or Settings > Map shows) switches between the topo
+map and LINZ's aerial photos; where a photo is missing the topo map shows instead. The T-Deck remembers which.
 
 ## Build the map pack (once, and again when LINZ updates the maps)
 
@@ -30,17 +31,42 @@ builds both islands; `--islands north` or `--islands south` builds one.
 - Expect roughly 8 to 10 GB on the card for both islands (3 to 4 GB for the North Island): a 16 GB card holds it, a
   32 GB one leaves room. Formatted FAT32.
 - `--bbox 175.4,-39.4,175.9,-39.0` builds only part of the island (a quick test, or one trip's area).
+- It packs and writes one block of tiles at a time, so it needs little memory, and a stopped run leaves every block
+  it finished on the card.
+
+## Build the aerial photos (as well, if you like)
+
+The photos come from LINZ Basemaps, with a Basemaps API key (free; a different key from the topo one). A standard
+key needs no sign-up: open basemaps.linz.govt.nz, and the key is the `api=` part of any tile link it gives you (the
+script takes the whole link too). It lasts 90 days, then the site gives you a new one. A developer key (ask
+basemaps@linz.govt.nz) doesn't expire and has no monthly limit.
+
+```
+python3 tools/mappack/build_mappack.py --aerial --out E:\
+```
+
+- The pack goes in `maps/aerial/`, beside the topo maps, with the same islands (`--islands`) and zooms (8 to 15).
+- A standard key allows 1,000 tiles a minute and 1,000,000 a month. Both islands to zoom 15 are roughly 450,000
+  tiles, about 16 hours at 8 a second, so one run fits a month. The script stops after asking LINZ for 950,000 tiles
+  in one run (`--max-fetch`, 0 for no limit with a developer key); run it again the next month and it carries on.
+- Expect roughly 8 GB on the card for both islands (about 3 GB for the North Island): with the topo maps, a 32 GB
+  card. The tiles are JPEG (`--quality`, 75 by default); downloaded ones are kept in `~/.tdeck-tiles`
+  (roughly 10 GB more).
+- Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`, over two
+  months on a standard key. Past zoom 15 the T-Deck magnifies the photos it has, as it does the topo maps.
 
 ## How it is stored
 
-`maps/topo/<zoom>/<x/64>_<y/64>.tdp`: each file holds a block of 64 x 64 Web Mercator tiles, so no file gets near
-FAT32's 4 GB limit and the card never holds hundreds of thousands of small files. A file starts with `TDPK`, a
-version, the zoom and the block, then 4096 entries (offset, length; length 0 for sea), then the tiles. Each tile is
-up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map sharp.
-`maps/topo/info.txt` says what the pack holds and when it was built (its first line is the Settings row) and
-carries LINZ's attribution.
+`maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`): each file holds a block of 64 x 64 Web Mercator
+tiles, so no file gets near FAT32's 4 GB limit and the card never holds hundreds of thousands of small files. A file
+starts with `TDPK`, a version, the zoom, the tiles' format and the block, then 4096 entries (offset, length; length
+0 for sea), then the tiles. A topo tile (format 0) is up to 64 colours (RGB565) and zlib-packed palette indices,
+which keeps the lines and lettering of a topo map sharp; a photo tile (format 1) is a baseline JPEG, which the
+T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says what it holds and when it was
+built (its first line is the Settings row) and carries LINZ's attribution.
 
 ## Licence
 
-Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "LINZ CC BY 4.0". Topo50 is a
-1:50,000 map: carry a printed map and a compass in the hills.
+Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "LINZ CC BY 4.0". The aerial
+imagery isn't LINZ's own copyright: it is open data LINZ publishes under CC BY 4.0, credited as LINZ asks, "Sourced
+from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a compass in the hills.

@@ -265,6 +265,16 @@ int main(void)
 		scr_bt_poll();
 		shot("29_pairing");
 	}
+	// The aerial photos: A on the map switches (and back, for what comes after); Settings shows both packs
+	ui_home();
+	scr_map_open(false);
+	keys((int[]){ 'a', 'c', 'i', 'i', 'i' }, 5);
+	shot("30_map_aerial");
+	keys((int[]){ 'a' }, 1);
+	ui_home();
+	scr_settings_open();
+	keys((int[]){ K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN, K_DOWN }, 9);
+	shot("31_settings_maps");
 	// the link queue: the message and its retries went to the link as UI frames on the calling level
 	printf("queued on the link: %u\n", tl_link_queued(&LINK));
 	return 0;
