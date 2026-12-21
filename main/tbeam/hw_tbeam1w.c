@@ -7,9 +7,11 @@
 //   the radio module's power (its LDO) on 40, high from start-up; its LNA on 21, high only to receive (hw_rf_mode)
 //   I2C (SDA 8, SCL 9): the SH1106 OLED at 0x3C (132 columns of RAM, the panel's 128 from column 2)
 //   the L76K GPS on UART1 (TX 6, RX 5) at 9600, awake while 16 is high; its PPS on 7 is left alone
-//   buttons to ground: BOOT on 0, the IO17 button on 17 (the PWR button switches the power itself)
+//   buttons to ground: BOOT on 0, the IO17 button on 17 (RST resets the ESP32). No power button: a slide switch in the
+//   battery's lead; USB powers the board whichever way that is set
 //   the battery (7.4 V, two cells; nothing on the board charges it) on 4 through 300k over 150k, after a drop LilyGO's
-//   firmware puts at 0.25 V; the amplifier's 10k NTC (B 3950, from 3.3 V over 10k to ground) on 14 (ADC2)
+//   firmware puts at 0.25 V; the amplifier's 10k NTC (Murata NCP18XH103F03RB, B 3380: LilyGO's firmware has 3950, which
+//   reads low once it's warm), from 3.3 V over 10k to ground, on 14 (ADC2)
 //   the fan on 41; the LED on 18 (lit high)
 #include "hw.h"
 #include "hw_bus.h"
@@ -252,7 +254,7 @@ static int read_ntc(void)
 	if (mv < 30 || mv > 3270)
 		return INT16_MIN;	// open or shorted: no sensor
 	float r = 10000.0f * (3300.0f / (float)mv - 1.0f);
-	float t = 1.0f / (logf(r / 10000.0f) / 3950.0f + 1.0f / 298.15f) - 273.15f;
+	float t = 1.0f / (logf(r / 10000.0f) / 3380.0f + 1.0f / 298.15f) - 273.15f;	// B 3380 (its datasheet)
 	return (int)lroundf(t * 10.0f);
 }
 

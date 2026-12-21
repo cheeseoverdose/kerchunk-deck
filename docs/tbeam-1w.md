@@ -30,7 +30,8 @@ On a page, holding IO17 does the page's own thing: **Home** the menu, **Map** th
 50 km across, then auto again), **Pointer** go to, **Messages** and **Stations** the whole list. When the screen has
 gone dark, the first press only wakes it.
 
-The PWR button turns the T-Beam on and off (hold it for 6 seconds to turn off).
+The slide switch on the left edge, just below the USB-C socket, turns the T-Beam on (towards the antenna) and off.
+It disconnects the battery, so with a USB cable plugged in the T-Beam stays on either way. **RST** restarts it.
 
 ## Pages
 
