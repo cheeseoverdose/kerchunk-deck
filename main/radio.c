@@ -2,14 +2,19 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 //
 // The SX1262 and the radio task. The driver is written from Semtech's SX1261/2 datasheet (command set, the TX clamp
-// and IQ notes in its errata section); register numbers were checked against RadioLib (MIT). The T-Deck's module has
-// a TCXO on DIO3 and its RF switch on DIO2; CS 9, BUSY 13, RESET 17, DIO1 45, on the shared SPI bus.
+// and IQ notes in its errata section); register numbers were checked against RadioLib (MIT). Both boards' modules
+// have a TCXO on DIO3 and switch to transmit on DIO2:
+//   T-Deck: CS 9, BUSY 13, RESET 17, DIO1 45, on the bus it shares with the display and the microSD.
+//   T-Beam 1W: CS 15, BUSY 38, RESET 3, DIO1 1, on the bus it shares with the microSD. DIO2 switches in its 1 W
+//   amplifier, which LilyGO says needs more than 800 us to settle (the ramp here is 1.7 ms) and is damaged if driven
+//   before the switch is over; the board's GPIO 21 runs its LNA, on only to receive (hw_rf_mode). LilyGO's own
+//   firmware drives it with the SX1262 at 22 dBm, the most this driver sets, for its 32 dBm out.
 //
 // The task is the link's PHY (docs/air-link.md): it listens on the calling level, hands each header to tl_link,
 // switches to the level a header announces for its blocks, and sends what tl_link_poll gives it after listening
 // first. Nothing stays keyed for 2 minutes: each burst is under 10 s and a guard stops any transmission at 120 s.
 #include "app.h"
-#include "hw_tdeck.h"
+#include "hw_bus.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -19,10 +24,19 @@
 #include "rom/ets_sys.h"
 
 static const char *TAG = "radio";
+#if KD_TBEAM1W
+#define PIN_CS 15
+#define PIN_BUSY 38
+#define PIN_RST 3
+#define PIN_DIO1 1
+#define PA_RAMP 0x06	// 1700 us: the amplifier settles before the drive is up
+#else
 #define PIN_CS 9
 #define PIN_BUSY 13
 #define PIN_RST 17
 #define PIN_DIO1 45
+#define PA_RAMP 0x04	// 200 us
+#endif
 
 radio_state_t R;
 tl_link_t LINK;
@@ -144,12 +158,12 @@ static void set_freq(void)
 	uint32_t frf = (uint32_t)(((uint64_t)f << 25) / 32000000u);
 	uint8_t b[4] = { (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf };
 	cmd(0x86, b, 4);
-	int8_t p = app_bench() ? -9 : S.power_dbm;
+	int8_t p = app_bench() ? -9 : hw_rf_drive_dbm(S.power_dbm);
 	if (p > 22)
 		p = 22;
 	if (p < -9)
 		p = -9;
-	uint8_t tp[2] = { (uint8_t)p, 0x04 };	// 200 us ramp
+	uint8_t tp[2] = { (uint8_t)p, PA_RAMP };
 	cmd(0x8E, tp, 2);
 }
 
@@ -246,6 +260,7 @@ static unsigned hdr_len(void) { return tl_levels[S.calling].mod == TL_MOD_MANCH 
 
 static void rx_start(void)
 {
+	hw_rf_mode(HW_RF_RX);
 	irq_clear();
 	static const uint8_t cont[3] = { 0xFF, 0xFF, 0xFF };
 	cmd(0x82, cont, 3);
@@ -290,6 +305,7 @@ static bool tx_one(uint8_t level, bool hdr, const uint8_t *data, unsigned n)
 		to = 0xFFFFFF;
 	uint8_t t[3] = { (uint8_t)(to >> 16), (uint8_t)(to >> 8), (uint8_t)to };
 	ulTaskNotifyTake(pdTRUE, 0);
+	hw_rf_mode(HW_RF_TX);	// the LNA off before DIO2 switches the amplifier in
 	cmd(0x83, t, 3);
 	R.state = RADIO_TX;
 	uint32_t limit = air / 1000u + 400u;
@@ -443,6 +459,7 @@ static void radio_task(void *arg)
 	(void)arg;
 	int noise_min = 0;
 	uint32_t noise_t = hw_ms(), cfg_seen = 0;
+	bool was_off = false;
 	listen_calling();
 	for (;;) {
 		uint32_t now = hw_ms();
@@ -458,9 +475,15 @@ static void radio_task(void *arg)
 		}
 		if (!S.radio_on) {
 			standby();
+			hw_rf_mode(HW_RF_OFF);
 			R.state = RADIO_OFF;
+			was_off = true;
 			hw_delay_ms(200);
 			continue;
+		}
+		if (was_off) {	// turned back on: listening again
+			was_off = false;
+			listen_calling();
 		}
 		if (got == pdTRUE || gpio_get_level(PIN_DIO1))
 			on_header_irq();
@@ -483,7 +506,12 @@ static void radio_task(void *arg)
 		bool go = tl_link_poll(&LINK, hw_ms(), &tx);
 		app_unlock();
 		if (go) {
-			if (channel_busy()) {
+			if (!hw_rf_tx_ok()) {	// the amplifier too hot: the link tries again later
+				snprintf(R.err, sizeof(R.err), "Too hot to send");
+				app_lock();
+				tl_link_tx_deferred(&LINK, hw_ms());
+				app_unlock();
+			} else if (channel_busy()) {
 				app_lock();
 				tl_link_tx_deferred(&LINK, hw_ms());
 				app_unlock();

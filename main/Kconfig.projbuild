@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Kerchunk Deck Authors
+menu "Kerchunk Deck"
+
+choice KD_BOARD
+	prompt "Board"
+	default KD_BOARD_TDECK
+	help
+		The radio this firmware is built for. The T-Deck build is the default (idf.py build); the T-Beam 1W build
+		takes sdkconfig.defaults.tbeam1w on top (README.md, Build it).
+
+config KD_BOARD_TDECK
+	bool "LilyGO T-Deck / T-Deck Plus (433 MHz)"
+
+config KD_BOARD_TBEAM1W
+	bool "LilyGO T-Beam 1W (433 MHz)"
+
+endchoice
+
+endmenu

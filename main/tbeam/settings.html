@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Kerchunk T-Beam</title>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 The Kerchunk Deck Authors -->
+<!-- The T-Beam 1W's settings page, served by the T-Beam over its own Wi-Fi (main/tbeam/tb_web.c). Kerchunk's look. -->
+<style>
+:root { --bg:#101418; --card:#1a2026; --line:#2a323a; --fg:#e6eee9; --dim:#8a969e; --accent:#66bb6a; --warn:#ffb74d;
+  --bad:#ef5350; --radius:14px; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;
+  display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); min-height:52px; }
+header h1 { font-size:20px; margin:0; }
+#left { font-size:13px; color:var(--dim); }
+main { padding:14px 14px calc(env(safe-area-inset-bottom) + 96px); max-width:560px; margin:0 auto; }
+.card { background:var(--card); border-radius:var(--radius); padding:14px; margin-bottom:14px; }
+.card h2 { font-size:13px; margin:0 0 10px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+label { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--line); }
+label:first-of-type { border-top:0; }
+label > span { flex:1; }
+label small { display:block; color:var(--dim); font-size:13px; }
+input[type=text], select { font:inherit; color:var(--fg); background:#222a31; border:1px solid var(--line); border-radius:10px;
+  padding:9px 10px; min-height:42px; width:48%; }
+input.full { width:100%; }
+input[type=checkbox] { width:26px; height:26px; accent-color:var(--accent); }
+.replies input { width:100%; margin:4px 0; }
+.stat { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; font-size:15px; }
+.stat b { color:var(--dim); font-weight:500; display:block; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+footer { position:fixed; left:0; right:0; bottom:0; padding:10px 14px calc(env(safe-area-inset-bottom) + 10px);
+  background:linear-gradient(transparent, var(--bg) 30%); }
+button { appearance:none; border:0; border-radius:12px; background:var(--accent); color:#0b1a0c; font:inherit; font-weight:600;
+  padding:13px 16px; min-height:50px; width:100%; max-width:560px; display:block; margin:0 auto; }
+button:disabled { opacity:.45; }
+#msg { text-align:center; min-height:22px; font-size:14px; margin-bottom:6px; }
+.ok { color:var(--accent); } .err { color:var(--bad); } .warn { color:var(--warn); }
+</style>
+</head>
+<body>
+<header><h1 id="title">T-Beam settings</h1><span id="left"></span></header>
+<main>
+  <div class="card"><h2>Now</h2>
+    <div class="stat">
+      <div><b>Battery</b><span id="s-bat">-</span></div>
+      <div><b>GPS</b><span id="s-gps">-</span></div>
+      <div><b>Radio</b><span id="s-radio">-</span></div>
+      <div><b>Amplifier</b><span id="s-pa">-</span></div>
+    </div>
+  </div>
+  <div class="card"><h2>Radio</h2>
+    <label><span>Radio on</span><input type="checkbox" id="radio_on"></label>
+    <label><span>Callsign<small>Letters and digits, no SSID</small></span><input type="text" id="call" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+    <label><span>SSID</span><select id="ssid"></select></label>
+    <label><span>Frequency<small id="f-range">MHz</small></span><input type="text" id="freq_mhz" inputmode="decimal" autocomplete="off"></label>
+    <label><span>Power</span><select id="power_dbm"></select></label>
+    <label><span>Calling level<small>Shared works with DM-32UVs</small></span><select id="calling">
+      <option value="shared">Shared (DM-32UVs)</option><option value="lora7">LoRa SF7 (farther, LoRa radios only)</option></select></label>
+    <label><span>Fastest level</span><select id="top"></select></label>
+    <label><span>Position beacon</span><select id="beacon_min">
+      <option value="0">Off</option><option value="2">Every 2 min</option><option value="5">Every 5 min</option>
+      <option value="10">Every 10 min</option><option value="30">Every 30 min</option></select></label>
+    <label><span>Beacon text</span><input type="text" id="beacon_text" maxlength="35" autocomplete="off"></label>
+    <label><span>Frequency trim<small>ppm, + when it runs high</small></span><input type="text" id="trim_ppm" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <div class="card replies"><h2>Set replies</h2>
+    <div id="replies"></div>
+  </div>
+  <div class="card"><h2>Screen</h2>
+    <label><span>Screen off after</span><select id="screen_off">
+      <option value="0">15 s</option><option value="1">30 s</option><option value="2">1 min</option>
+      <option value="3">2 min</option><option value="4">5 min</option><option value="5">Never</option></select></label>
+    <label><span>Contrast</span><select id="contrast"><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option></select></label>
+    <label><span>Turn it over</span><input type="checkbox" id="flip"></label>
+    <label><span>Blink the light for messages</span><input type="checkbox" id="blink"></label>
+  </div>
+  <div class="card"><h2>Track</h2>
+    <label><span>Track spacing<small>A point every so many meters</small></span><select id="track_m"></select></label>
+  </div>
+</main>
+<footer><div id="msg"></div><button id="save" disabled>Save</button></footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let cfg = null;
+
+function opt(sel, value, text) {
+  const o = document.createElement("option");
+  o.value = value; o.textContent = text; sel.appendChild(o);
+}
+
+function watts(dbm) {
+  const mw = Math.pow(10, dbm / 10);
+  return mw >= 1000 ? (mw / 1000).toFixed(1) + " W" : Math.round(mw) + " mW";
+}
+
+function fill(c) {
+  cfg = c;
+  $("title").textContent = c.call ? "T-Beam " + c.call : "T-Beam settings";
+  $("radio_on").checked = c.radio_on;
+  $("call").value = c.call;
+  const ss = $("ssid"); ss.innerHTML = "";
+  for (let i = 0; i < 16; i++) opt(ss, i, i === 0 ? "None" : "-" + i);
+  ss.value = c.ssid;
+  $("freq_mhz").value = c.freq_mhz;
+  $("f-range").textContent = "MHz, " + c.freq_min + " to " + c.freq_max;
+  const p = $("power_dbm"); p.innerHTML = "";
+  for (let d = c.power_max; d >= c.power_min; d--) opt(p, d, d + " dBm (" + watts(d) + ")");
+  p.value = c.power_dbm;
+  $("calling").value = c.calling;
+  const t = $("top"); t.innerHTML = "";
+  c.levels.forEach((l) => opt(t, l.id, l.name));
+  t.value = c.top;
+  $("beacon_min").value = c.beacon_min;
+  $("beacon_text").value = c.beacon_text;
+  $("trim_ppm").value = (c.trim_ppm >= 0 ? "+" : "") + c.trim_ppm.toFixed(2);
+  const r = $("replies"); r.innerHTML = "";
+  c.replies.forEach((txt, i) => {
+    const inp = document.createElement("input");
+    inp.type = "text"; inp.maxLength = c.reply_len; inp.value = txt; inp.id = "reply" + i;
+    inp.placeholder = "Reply " + (i + 1) + " (empty: none)"; inp.autocomplete = "off";
+    r.appendChild(inp);
+  });
+  $("screen_off").value = c.screen_off;
+  $("contrast").value = c.contrast;
+  $("flip").checked = c.flip;
+  $("blink").checked = c.blink;
+  const tm = $("track_m"); tm.innerHTML = "";
+  for (let m = 5; m <= 50; m += 5) opt(tm, m, m + " m");
+  tm.value = c.track_m;
+  $("save").disabled = false;
+}
+
+function gather() {
+  const replies = [];
+  for (let i = 0; i < cfg.replies.length; i++) replies.push($("reply" + i).value);
+  return {
+    radio_on: $("radio_on").checked,
+    call: $("call").value.trim().toUpperCase(),
+    ssid: +$("ssid").value,
+    freq_mhz: $("freq_mhz").value.trim(),
+    power_dbm: +$("power_dbm").value,
+    calling: $("calling").value,
+    top: +$("top").value,
+    beacon_min: +$("beacon_min").value,
+    beacon_text: $("beacon_text").value,
+    trim_ppm: parseFloat($("trim_ppm").value) || 0,
+    replies,
+    screen_off: +$("screen_off").value,
+    contrast: +$("contrast").value,
+    flip: $("flip").checked,
+    blink: $("blink").checked,
+    track_m: +$("track_m").value,
+  };
+}
+
+function say(text, cls) { const m = $("msg"); m.textContent = text; m.className = cls || ""; }
+
+async function load() {
+  try {
+    const r = await fetch("/api/settings", { cache: "no-store" });
+    fill(await r.json());
+  } catch (e) { say("Couldn't reach the T-Beam. Is the Wi-Fi screen still open?", "err"); }
+}
+
+async function save() {
+  $("save").disabled = true;
+  say("Saving...");
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Kerchunk": "1" },
+      body: JSON.stringify(gather()) });
+    const c = await r.json();
+    fill(c);
+    if (c.refused && c.refused.length) say(c.refused.map((e) => e.why).join(". ") + ". The rest is saved.", "warn");
+    else say("Saved on the T-Beam", "ok");
+  } catch (e) { say("Couldn't save. Is the Wi-Fi screen still open?", "err"); $("save").disabled = false; }
+}
+
+async function status() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    const s = await r.json();
+    $("s-bat").textContent = s.battery_mv > 0 ? (s.battery_mv / 1000).toFixed(2) + " V, " + s.battery_pct + "%" : "USB power";
+    $("s-gps").textContent = s.gps === "fix" ? "Fix, " + s.sats + " sats" : (s.gps === "looking" ? "Looking, " + s.sats + " sats" : "None");
+    $("s-radio").textContent = s.radio + (s.unread ? ", " + s.unread + " unread" : "");
+    $("s-pa").textContent = (s.pa_c !== undefined ? s.pa_c.toFixed(0) + " \u00B0C" : "-") + (s.fan ? ", fan on" : "");
+    const m = Math.floor(s.left_s / 60), sec = String(s.left_s % 60).padStart(2, "0");
+    $("left").textContent = "Wi-Fi off in " + m + ":" + sec;
+  } catch (e) { $("left").textContent = "Not connected"; }
+}
+
+$("save").addEventListener("click", save);
+load();
+status();
+setInterval(status, 5000);
+</script>
+</body>
+</html>

@@ -8,7 +8,7 @@
 // through a halving divider; the speaker's MAX98357A on I2S (BCLK 7, WS 5, DATA 6); the Plus's GPS on UART (RX 44,
 // TX 43). The console is on USB, so 43/44 are free.
 #include "hw.h"
-#include "hw_tdeck.h"
+#include "hw_bus.h"
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -439,6 +439,14 @@ static void speaker_init(void)
 	beepq = xQueueCreate(4, sizeof(beep_t));
 	xTaskCreate(beep_task, "beep", 3072, NULL, 3, NULL);
 }
+
+// ---- Radio front end ----------------------------------------------------------------------------------------------
+// The T-Deck's SX1262 module switches its own antenna on DIO2 and has no amplifier after it
+void hw_rf_mode(int mode) { (void)mode; }
+int8_t hw_rf_drive_dbm(int8_t out_dbm) { return out_dbm; }
+int8_t hw_rf_min_dbm(void) { return -9; }
+int8_t hw_rf_max_dbm(void) { return 22; }
+bool hw_rf_tx_ok(void) { return true; }
 
 // ---- Bring-up -----------------------------------------------------------------------------------------------------
 void hw_init(void)

@@ -2,9 +2,13 @@
 // Copyright (c) 2026 The Kerchunk Deck Authors
 // Settings, time and the small formatting helpers the screens share
 #include "app.h"
+#if !KD_TBEAM1W
 #include "bt.h"
-#include "navigate/nav_nz.h"
 #include "ui/gfx.h"
+#else
+#define DEG "\xB0"
+#endif
+#include "navigate/nav_nz.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -17,13 +21,21 @@ static void settings_defaults(void)
 	memset(&S, 0, sizeof(S));
 	S.version = SETTINGS_VERSION;
 	S.freq_hz = 432650000u;		// the 70 cm data channel from the data radio design
+#if KD_TBEAM1W
+	S.power_dbm = 30;		// 1 W out of the amplifier (it goes to 32 dBm)
+#else
 	S.power_dbm = 22;
+#endif
 	S.calling = TL_L_SHARED;
 	S.top = TL_L_FSK15K;
 	S.band = BAND_433;
 	S.radio_on = true;
 	S.beacon_min = 0;
+#if KD_TBEAM1W
+	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Beam");
+#else
 	snprintf(S.beacon_text, sizeof(S.beacon_text), "T-Deck");
+#endif
 	S.brightness = 12;
 	S.kb_light = 0;
 	S.aprs_wx = 1;
@@ -36,6 +48,10 @@ void settings_load(void)
 	settings_t s;
 	if (hw_kv_get("settings", &s, sizeof(s)) && s.version == SETTINGS_VERSION)
 		S = s;
+	if (S.power_dbm < hw_rf_min_dbm())
+		S.power_dbm = hw_rf_min_dbm();
+	if (S.power_dbm > hw_rf_max_dbm())
+		S.power_dbm = hw_rf_max_dbm();
 }
 
 void settings_save(void) { hw_kv_set("settings", &S, sizeof(S)); }
@@ -62,9 +78,13 @@ bool app_bench(void) { return S.band != BAND_433 && S.freq_hz < 600000000u; }
 
 void app_wx_sources(void)
 {
+#if KD_TBEAM1W
+	weather_set_sources(false, app_wx_mode(), S.call);	// no Bluetooth: APRS weather stations only
+#else
 	bt_dev_t k;
 	bt_dev(BT_KESTREL, &k);
 	weather_set_sources(k.on, app_wx_mode(), S.call);
+#endif
 }
 
 // ---- Time ---------------------------------------------------------------------------------------------------------

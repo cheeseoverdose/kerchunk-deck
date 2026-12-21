@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Kerchunk Deck Authors
+#
+# The T-Beam 1W build, on top of sdkconfig.defaults (README.md, Build it):
+#   idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build
+CONFIG_KD_BOARD_TBEAM1W=y
+# 8 MB of the flash is all it uses (no maps), so the image fits however much the board has
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-tbeam1w.csv"
+# No Bluetooth: its devices fed the ballistics calculator, which the T-Beam leaves off
+CONFIG_BT_ENABLED=n
+# Wi-Fi only while the Wi-Fi settings screen is open: a small access point, its buffers in PSRAM
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_MAX_SOCKETS=12
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

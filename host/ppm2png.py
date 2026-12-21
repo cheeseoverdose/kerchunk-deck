@@ -12,11 +12,13 @@ for f in files:
     ims.append((os.path.basename(f)[:-4], im))
 cols = 3
 rows = (len(ims) + cols - 1) // cols
-sheet = Image.new("RGB", (cols * 330, rows * 262), (40, 40, 40))
+cw = max(im.width for _, im in ims) + 10
+ch = max(im.height for _, im in ims) + 22
+sheet = Image.new("RGB", (cols * cw, rows * ch), (40, 40, 40))
 from PIL import ImageDraw
 dr = ImageDraw.Draw(sheet)
 for i, (n, im) in enumerate(ims):
-    x, y = (i % cols) * 330 + 5, (i // cols) * 262 + 18
+    x, y = (i % cols) * cw + 5, (i // cols) * ch + 18
     sheet.paste(im, (x, y))
     dr.text((x, y - 14), n, fill=(255, 255, 255))
 sheet.save(os.path.join(d, "contact_sheet.png"))

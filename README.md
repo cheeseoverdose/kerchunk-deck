@@ -11,6 +11,11 @@ as fast as the signal allows and drops back on its own when it fades.
 Bluetooth parsing pass their tests, and every screen has been drawn and checked on a computer. The DM-32UV's side of
 the shared level is on Tramper Nav Basic's `kerchunk-link` branch.
 
+**The LilyGO T-Beam 1W (433 MHz)** has a build of its own: the same radio link, messages, stations and navigation on
+its 128 x 64 screen and two buttons, with a breadcrumb map in place of the topo maps, set replies in place of typing,
+and its settings on the buttons or on a page over its own Wi-Fi. No ballistics or Bluetooth devices on it.
+See `docs/tbeam-1w.md`. Not yet run on a T-Beam either.
+
 ## What it does
 
 | | |
@@ -33,6 +38,8 @@ SSTV and DMR can't be done: the T-Deck's radio chip doesn't do FM audio.
 
 GitHub builds every push: the newest image is in the repository's **Actions** tab, **Build firmware**, the newest
 run, download **kerchunk-deck-firmware** (a zip, signed in to GitHub). `kerchunk-deck.bin` in it is the one to flash.
+For the T-Beam 1W it's **kerchunk-tbeam1w-firmware** and `kerchunk-tbeam1w.bin`, flashed the same way
+(`docs/tbeam-1w.md`).
 
 1. Plug the T-Deck into the PC by USB-C.
 2. Open https://espressif.github.io/esptool-js/ and press **Connect**; pick the T-Deck's port (USB JTAG/serial
@@ -56,18 +63,28 @@ marks a waypoint. Numbers without the Sym key: `w e r s d f z x c` are 1 to 9 an
 
 ## Build it
 
-ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The radio link, modem and Bluetooth
-tests and the screen drawings run on a PC: `make -C host test` and `make -C host shots` (needs zlib and Pillow).
-GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, then the
-firmware with ESP-IDF v5.5.7 and no compiler warnings, then the image and its parts with their SHA-256 sums.
+ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The T-Beam 1W build puts its own
+defaults on top, in a build folder of its own:
+
+```
+idf.py -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig \
+       -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w" build merge-bin
+```
+
+The radio link, modem and Bluetooth tests and the screen drawings run on a PC: `make -C host test`,
+`make -C host shots` (the T-Deck's; needs zlib and Pillow) and `make -C host tbeam-shots` (the T-Beam's, by pressing
+its buttons). GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests
+and the T-Beam's screens, then both boards' firmware with ESP-IDF v5.5.7 and no compiler warnings, then each image
+and its parts with their SHA-256 sums.
 
 | Folder | |
 |---|---|
-| `main/` | the firmware: hardware (`hw_tdeck.c`), SX1262 and the radio task (`radio_tdeck.c`), Bluetooth (`bt_*.c`), services, screens |
+| `main/` | the firmware: the T-Deck's hardware (`hw_tdeck.c`), SX1262 and the radio task for both boards (`radio.c`), Bluetooth (`bt_*.c`), services, screens |
+| `main/tbeam/` | the T-Beam 1W's hardware, OLED drawing, screens, settings and Wi-Fi page |
 | `components/tlink/` | the link: frames, speed header, Reed-Solomon, the state machine, the shared level's audio modem (for the DM-32UV too) |
 | `components/tnb/` | Tramper Nav Basic's navigation, ballistics, APRS, NMEA and weather modules, unchanged |
 | `tools/mappack/` | the map pack builder |
-| `docs/` | the air protocol, maps, Bluetooth devices |
+| `docs/` | the air protocol, maps, Bluetooth devices, the T-Beam 1W |
 | `host/` | tests and the screen simulator |
 
 MIT licence (`LICENSE`); fonts and map data under their own (`LICENSES/`).

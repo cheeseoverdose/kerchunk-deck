@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Kerchunk Deck Authors
 #
-# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, Bluetooth's parsers), then
-# the firmware with ESP-IDF, with no compiler warnings, and the image to download: kerchunk-deck.bin, one file to
-# flash at 0x0 (README.md, Flash it), with its parts, their offsets (flasher_args.json) and SHA-256 sums. The map pack
-# isn't built here: it needs LINZ's data and a key of your own (docs/maps.md)
+# Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, Bluetooth's parsers) and
+# the T-Beam's screens driven through on the computer, then the firmware for each board with ESP-IDF, with no compiler
+# warnings, and the image to download: one file to flash at 0x0 (README.md, Flash it), with its parts, their offsets
+# (flasher_args.json) and SHA-256 sums. The map pack isn't built here: it needs LINZ's data and a key of your own
+# (docs/maps.md)
 name: Build firmware
 
 on:
@@ -28,13 +29,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: The link, the soft modem, Bluetooth's parsers
         run: make -C host -j"$(nproc)" test
+      - name: The T-Beam's screens, every button press of host/tb_sim_main.c
+        run: |
+          make -C host build/tbeam-sim
+          cd host && ./build/tbeam-sim > /dev/null
 
   firmware:
-    name: Firmware (T-Deck)
+    name: Firmware (${{ matrix.name }})
     needs: host
     runs-on: ubuntu-24.04
     # The ESP-IDF release the firmware is built and tested with (README.md, Build it)
     container: espressif/idf:v5.5.7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: T-Deck
+            image: kerchunk-deck
+            dir: build
+            args: ""
+          - name: T-Beam 1W
+            image: kerchunk-tbeam1w
+            dir: build-tbeam1w
+            args: -B build-tbeam1w -D SDKCONFIG=build-tbeam1w/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.tbeam1w"
     env:
       # Nothing from the component registry: the project's components and ESP-IDF's own are all it uses
       IDF_COMPONENT_MANAGER: "0"
@@ -45,7 +62,7 @@ jobs:
         run: |
           set -o pipefail
           . "$IDF_PATH/export.sh" > /dev/null
-          idf.py build 2>&1 | tee build.log
+          idf.py ${{ matrix.args }} build 2>&1 | tee build.log
           if grep -E ": warning:" build.log; then
             echo "::error::the build has compiler warnings (above)"
             exit 1
@@ -54,15 +71,15 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          idf.py merge-bin
+          idf.py ${{ matrix.args }} merge-bin
           mkdir -p out
-          cp build/merged-binary.bin out/kerchunk-deck.bin
-          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/kerchunk_deck.bin \
-             build/flasher_args.json out/
+          cp ${{ matrix.dir }}/merged-binary.bin out/${{ matrix.image }}.bin
+          cp ${{ matrix.dir }}/bootloader/bootloader.bin ${{ matrix.dir }}/partition_table/partition-table.bin \
+             ${{ matrix.dir }}/kerchunk_deck.bin ${{ matrix.dir }}/flasher_args.json out/
           cd out
           sha256sum *.bin > SHA256SUMS
           {
-            echo "### Kerchunk Deck ${GITHUB_SHA::7}"
+            echo "### ${{ matrix.name }}: ${{ matrix.image }} ${GITHUB_SHA::7}"
             echo
             echo "| File | Bytes | SHA-256 |"
             echo "|---|---:|---|"
@@ -70,10 +87,10 @@ jobs:
               echo "| $f | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
             done
             echo
-            echo "Flash kerchunk-deck.bin at 0x0 (README.md, Flash it)."
+            echo "Flash ${{ matrix.image }}.bin at 0x0 (README.md, Flash it)."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: kerchunk-deck-firmware
+          name: ${{ matrix.image }}-firmware
           path: out/
           if-no-files-found: error

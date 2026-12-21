@@ -40,6 +40,19 @@ shots: $(BIN)/sim
 	cd $(BIN)/.. && ./build/sim
 	python3 ppm2png.py $(BIN)/shots
 
+# The T-Beam 1W's screens, drawn on the computer by pressing its two buttons
+TBSRC = ../main/app_common.c ../main/gps.c ../main/aprs_svc.c ../main/tnb_glue.c ../main/tbeam/oled.c \
+	../main/tbeam/tb_ui.c ../main/tbeam/tb_edit.c ../main/tbeam/tb_screens.c ../main/tbeam/tb_settings.c
+TBFLAGS = $(SIMFLAGS) -DKD_TBEAM1W=1 -I../main/tbeam
+
+$(BIN)/tbeam-sim: tb_sim_main.c hw_host.c radio_host.c tb_web_host.c $(TBSRC) $(TNBSRC) $(TLSRC)
+	@mkdir -p $(BIN)
+	$(CC) $(TBFLAGS) $^ -lm -o $@
+
+tbeam-shots: $(BIN)/tbeam-sim
+	cd $(BIN)/.. && ./build/tbeam-sim
+	python3 ppm2png.py $(BIN)/tbeam-shots
+
 clean:
 	rm -rf $(BIN)
-.PHONY: all test clean
+.PHONY: all test clean shots tbeam-shots
