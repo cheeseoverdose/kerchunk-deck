@@ -24,15 +24,46 @@ builds both islands; `--islands north` or `--islands south` builds one.
 
 - It fetches only tiles that have map in them: each zoom looks only under the tiles that had map at the zoom before,
   so the sea is skipped.
-- It asks LINZ for 8 tiles a second (`--rate`): both islands are roughly half a million tiles, about a day, and the
-  North Island alone most of a night. Downloaded tiles are kept in `~/.tdeck-tiles` (about 20 GB for both islands),
-  so a stopped run carries on, a rebuild only fetches what isn't there, and a North Island pack built first is
-  reused when you build both.
+- It asks LINZ for no more than 8 tiles a second (`--rate`), with several on their way at once (`--workers`, 8), so
+  a slow tile doesn't hold the others up. LINZ's servers keep a tile ready only once someone has asked for it, so
+  seldom-viewed back country comes slower than the towns. Both islands are roughly half a million tiles, about a
+  day, and the North Island alone most of a night. LINZ gives no figure for this service's limit and calls it best
+  suited to small and medium use: 8 a second is this script's choice, not LINZ's, so raise it with care.
+- Downloaded tiles are kept in `~/.tdeck-tiles` (`--cache`; about 20 GB for both islands), so a rebuild only
+  fetches what isn't there, and a North Island pack built first is reused when you build both.
 - Expect roughly 8 to 10 GB on the card for both islands (3 to 4 GB for the North Island): a 16 GB card holds it, a
   32 GB one leaves room. Formatted FAT32.
 - `--bbox 175.4,-39.4,175.9,-39.0` builds only part of the island (a quick test, or one trip's area).
-- It packs and writes one block of tiles at a time, so it needs little memory, and a stopped run leaves every block
-  it finished on the card.
+- It packs and writes one block of tiles at a time, so it needs little memory.
+
+## Stopping, starting again, and trouble
+
+Stop it whenever you like (Ctrl+C) and run the same command again: every downloaded tile is on the PC and is never
+asked for twice, and the blocks already finished on the card are passed over, so it is back where it stopped in
+seconds. The lines it prints say where each zoom's tiles came from (already on the card, from the PC, downloaded)
+and about how long the zoom has to go. It keeps a Windows PC awake while it runs, and a click in its window, which
+makes Windows hold a program's output, doesn't hold up the download.
+
+- A LINZ server that doesn't answer is left alone for a minute (longer if it goes on) while the other three carry
+  on. If nothing answers at all, LINZ or the internet is down: it waits, looks again every so often, and carries
+  on when it's back. "Too many requests" is waited out, and then it asks a little slower.
+- A tile that won't come is tried five times, again at the end of its block, and after that by the next run. The
+  last lines say if any are missing ("3 tiles wouldn't come"): the map works with those squares empty, and
+  running the same command again asks only for them. "Nothing there" is only believed when LINZ says it twice.
+- A tile that arrives damaged is never kept, and a kept one that turns out damaged (a full disk, a crash) is
+  fetched again.
+- A write the card doesn't take is tried five times over about half a minute. A card that goes on refusing (it
+  came out, it's full, its file system is damaged) doesn't stop the download, which is the slow part: the script
+  says what the computer reported, carries on, tries the card again every ten minutes, and its last lines say how
+  many files aren't on the card. Running the same command again writes them from the tiles on the PC without
+  asking LINZ for anything. A card that keeps failing can be left out of it altogether: `--out` a folder on the
+  PC, and copy its `maps` folder to the card afterwards.
+- `--verify`, added to the same command, also reads back every finished block on the card against the checksum in
+  its header and makes a damaged one again (from the tiles on the PC: it downloads nothing it already has).
+- A wrong or expired key is said before anything is asked for or kept.
+
+`python3 tools/mappack/test_build_mappack.py` puts the script through all of this against a pretend LINZ on your
+own computer (no real request is made).
 
 ## Build the aerial photos (as well, if you like)
 
@@ -46,9 +77,10 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 ```
 
 - The pack goes in `maps/aerial/`, beside the topo maps, with the same islands (`--islands`) and zooms (8 to 15).
-- A standard key allows 1,000 tiles a minute and 1,000,000 a month. Both islands to zoom 15 are roughly 450,000
-  tiles, about 16 hours at 8 a second, so one run fits a month. The script stops after asking LINZ for 950,000 tiles
-  in one run (`--max-fetch`, 0 for no limit with a developer key); run it again the next month and it carries on.
+- A standard key allows 1,000 tiles a minute and 1,000,000 a month. The script asks for no more than 12 a second
+  (`--rate`), 720 a minute. Both islands to zoom 15 are roughly 450,000 tiles, about 11 hours, so one run fits a
+  month. It stops after asking LINZ 950,000 times in one run (`--max-fetch`, 0 for no limit with a developer
+  key); run it again the next month and it carries on.
 - Expect roughly 8 GB on the card for both islands (about 3 GB for the North Island): with the topo maps, a 32 GB
   card. The tiles are JPEG (`--quality`, 75 by default); downloaded ones are kept in `~/.tdeck-tiles`
   (roughly 10 GB more).
@@ -59,14 +91,19 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 
 `maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`): each file holds a block of 64 x 64 Web Mercator
 tiles, so no file gets near FAT32's 4 GB limit and the card never holds hundreds of thousands of small files. A file
-starts with `TDPK`, a version, the zoom, the tiles' format and the block, then 4096 entries (offset, length; length
-0 for sea), then the tiles. A topo tile (format 0) is up to 64 colours (RGB565) and zlib-packed palette indices,
-which keeps the lines and lettering of a topo map sharp; a photo tile (format 1) is a baseline JPEG, which the
-T-Deck decodes with ChaN's TJpgDec (`components/tjpgd`). `info.txt` in each pack says what it holds and when it was
-built (its first line is the Settings row) and carries LINZ's attribution.
+starts with a 32-byte header: `TDPK`, a version, the zoom, the tiles' format and the block, then (for the builder,
+the T-Deck doesn't read them) the builder's mark of a finished block at byte 16, a CRC-32 of everything after the
+header at 24 and the number of tiles at 28. The mark is a hash of what the block was made from: the map, how it's
+packed and every tile looked at for it; all zeros means a tile wouldn't come and the block isn't finished. Then
+4096 entries (offset, length; length 0 for sea), then the tiles, in the entries' order. A topo tile (format 0) is
+up to 64 colours (RGB565) and zlib-packed palette indices, which keeps the lines and lettering of a topo map
+sharp; a photo tile (format 1) is a baseline JPEG, which the T-Deck decodes with ChaN's TJpgDec
+(`components/tjpgd`). `info.txt` in each pack says what it holds and when it was built (its first line is the
+Settings row) and carries LINZ's attribution.
 
 ## Licence
 
 Topo50 and Topo250 are Toitu Te Whenua LINZ's, CC BY 4.0; the map screen shows "LINZ CC BY 4.0". The aerial
 imagery isn't LINZ's own copyright: it is open data LINZ publishes under CC BY 4.0, credited as LINZ asks, "Sourced
-from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a compass in the hills.
+from LINZ. CC BY 4.0", which the map shows over the photos. Topo50 is a 1:50,000 map: carry a printed map and a
+compass in the hills.

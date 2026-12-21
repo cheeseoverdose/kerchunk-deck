@@ -20,22 +20,38 @@ Point --out at the microSD card (FAT32), or at a folder you copy to the card. Ru
 
 The topo maps need a LINZ Data Service API key (data.linz.govt.nz), from LINZ_LDS_KEY or asked for. The aerial
 photos need a LINZ Basemaps key (basemaps.linz.govt.nz: a standard key lasts 90 days), from LINZ_BASEMAPS_KEY or
-asked for; a pasted Basemaps tile link works too. Keys are never written to any file. Downloaded tiles are kept in
---cache, so a stopped run carries on where it left off. A standard Basemaps key allows 1,000,000 tiles a month, so
-an aerial run stops at --max-fetch (950,000) tiles asked for: run it again the next month and it carries on.
-LINZ data is CC BY 4.0: the T-Deck's map shows "LINZ CC BY 4.0".
+asked for; a pasted Basemaps tile link works too. Keys are never written to any file, or shown.
+
+It can be stopped (Ctrl+C) and run again whenever you like. Downloaded tiles are kept in --cache and never asked
+for twice, and the blocks already finished on the card are passed over, so it carries on where it stopped. Several
+tiles are on their way at once, never more than --rate asked for a second. A LINZ server that doesn't answer is
+left alone for a while and the others carry on; if nothing answers (the internet is down), it waits and carries on
+when it's back. A tile that won't come is tried again at the end of its block, and after that by the next run:
+the last lines say if any are missing. A write the card doesn't take is tried again; a card that goes on refusing
+doesn't stop the download, and the next run writes what's missing from the tiles on the PC. --verify also reads
+back every finished block on the card and makes a damaged one again.
+
+A standard Basemaps key allows 1,000,000 tiles a month, so an aerial run stops after asking 950,000 times
+(--max-fetch): run it again the next month and it carries on. LINZ data is CC BY 4.0: the T-Deck's map shows
+"LINZ CC BY 4.0".
 
 --synthetic makes a small fake pack (no download) for testing the firmware and the format.
 """
 import argparse
+import errno
 import getpass
+import hashlib
 import io
 import math
 import os
+import queue
 import random
 import re
+import shutil
+import signal
 import struct
 import sys
+import threading
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -43,10 +59,12 @@ from concurrent.futures import ThreadPoolExecutor
 try:
     from PIL import Image, ImageDraw
 except ImportError:
-    sys.exit("This needs Pillow: pip install pillow")
+    sys.exit("This needs Pillow: python -m pip install pillow")
 
+VERSION = "2"
 LAYER_TOPO50 = 50767
 LAYER_TOPO250 = 50798
+HOSTS = "abcd"  # the LINZ Data Service's tile servers, tiles-a to tiles-d: any of them has any tile
 URL = "https://tiles-{s}.data-cdn.linz.govt.nz/services;key={key}/tiles/v4/layer={layer}/EPSG:3857/{z}/{x}/{y}.png"
 AERIAL = "aerial"
 BASEMAPS_URL = "https://basemaps.linz.govt.nz/v1/tiles/aerial/3857/{z}/{x}/{y}.{fmt}?api={key}"
@@ -54,7 +72,26 @@ SEA = (206, 228, 242)
 AERIAL_SEA = (36, 60, 84)  # where a photo tile has no imagery (the T-Deck's aerial sea, scr_map.c)
 FMT_PALETTE, FMT_JPEG = 0, 1  # the tiles' format, in each file's header (main/tiles.c)
 BLOCK = 64
+HDR = 32  # a block file's header, then its index (BLOCK * BLOCK entries), then its tiles
+INDEX = BLOCK * BLOCK * 8
+NOSIG = bytes(8)  # in the header of a block that isn't finished (a tile wouldn't come), or an older builder's
 BBOX = None  # (lon0, lat0, lon1, lat1): only this part (--bbox)
+
+# How LINZ is asked
+TIMEOUT = (10, 20)  # seconds: to connect, and for the tile to start coming
+IDLE = 30  # seconds a connection may sit unused: after that it's dropped and made afresh (it may have died quietly)
+TRIES = 5  # for one tile, before it's left for the end of its block
+BACKOFF = (1.0, 2.0, 4.0, 8.0)  # seconds between one tile's tries (about: each is stretched or shrunk a little)
+AGAIN = (15, 60, 180)  # seconds before each go at the tiles a block is still missing
+HOST_REST = 60.0  # seconds a server that didn't answer is left alone (doubling to ten minutes if it goes on)
+OUTAGE = 6  # this many answers missing in a row, any tiles: is LINZ there at all?
+OUTAGE_WAITS = (15, 30, 60, 120, 300)  # seconds between looks while it isn't (the last one repeats)
+REFUSALS = 5  # this many "not with this key" in a row: stop
+BUSY_LIMIT = 900  # seconds of nothing but "too many requests": stop
+BUSY_WAIT = (5, 300)  # seconds to wait when told "too many requests": at least, at most (LINZ may say how long)
+CARD_WAITS = (2, 5, 10, 20)  # seconds between tries at writing a block the card didn't take
+CARD_LOOK = 600  # seconds between tries of a card that has stopped taking writes, while the download goes on
+PROBE = (175.28, -37.79)  # Hamilton: every map has a tile here, so one that won't come means LINZ or the key
 
 # The North Island and its islands, generously; the line through Cook Strait is the South Island's edge too
 NORTH_ISLAND = [
@@ -74,6 +111,61 @@ ISLANDS = {
     "south": ([SOUTH_ISLAND], "South Island"),
 }
 AREA = ISLANDS["both"][0]  # the outlines a tile has to touch (--islands)
+
+_lines = queue.Queue()
+_talk = threading.Lock()
+_printer = None
+
+
+def _print_lines():
+    while True:
+        text = _lines.get()
+        try:
+            print(text, flush=True)
+        except Exception:
+            pass
+        finally:
+            _lines.task_done()
+
+
+def say(text=""):
+    """A line for the person watching. The lines are printed by a thread of their own, so a window that has stopped
+    taking them (Windows: a click in it selects text, and holds the program's output until a key is pressed) doesn't
+    hold up the download: they appear when it lets go."""
+    global _printer
+    with _talk:
+        if _printer is None:
+            _printer = threading.Thread(target=_print_lines, daemon=True)
+            _printer.start()
+    _lines.put(text)
+
+
+def plural(n, one):
+    return "%d %s%s" % (n, one, "" if n == 1 else "s")
+
+
+class Halt(Exception):
+    """The run can't go on; the message says why, in plain words"""
+
+
+class FetchLimit(Halt):
+    """--max-fetch reached"""
+
+
+class Failed(Exception):
+    """One tile wouldn't come"""
+
+
+class Stopped(Exception):
+    """The run is stopping (Ctrl+C, or a Halt in another thread)"""
+
+
+class CardError(Exception):
+    """A block couldn't be written where the map goes; the message is what the computer said"""
+
+    def __init__(self, why, full=False):
+        Exception.__init__(self, why)
+        self.full = full
 
 
 def lonlat_to_tile(lon, lat, z):
@@ -133,6 +225,10 @@ def start_tiles(z):
                 yield x, y
 
 
+_MEDIANCUT = getattr(getattr(Image, "Quantize", Image), "MEDIANCUT")  # older Pillows keep these on Image itself
+_NODITHER = getattr(getattr(Image, "Dither", Image), "NONE")
+
+
 def encode_tile(img, colors):
     """A tile as the T-Deck reads it: palette count, RGB565 palette, zlib of the 256x256 palette indices."""
     rgba = img.convert("RGBA")
@@ -140,7 +236,7 @@ def encode_tile(img, colors):
     rgb = Image.alpha_composite(bg, rgba).convert("RGB")
     if rgb.size != (256, 256):
         rgb = rgb.resize((256, 256))
-    q = rgb.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    q = rgb.quantize(colors=colors, method=_MEDIANCUT, dither=_NODITHER)
     pal = q.getpalette()[: 3 * colors]
     used = q.getextrema()[1] + 1  # the highest palette index in use
     out = bytearray([used & 0xFF])
@@ -172,77 +268,448 @@ def is_empty(img):
     return all(a == b for a, b in ex)  # one flat colour
 
 
-class FetchLimit(Exception):
-    """--max-fetch reached"""
+def decode(data):
+    """The picture in a tile's bytes, or None when they aren't a whole picture (cut short, or not a picture)"""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        return img.convert("RGBA")
+    except Exception:
+        return None
 
 
-class Fetcher:
-    def __init__(self, key, cache, rate, synthetic, limit=0, aerial_fmt="webp"):
+def brief(e):
+    """What went wrong with a request, in a few words. Never the error's own text: the address in it has the key."""
+    name = type(e).__name__
+    if "Timeout" in name:
+        return "timed out"
+    if "SSL" in name:
+        return "no secure connection"
+    if "ChunkedEncoding" in name or "ContentDecoding" in name:
+        return "the connection dropped"
+    if "Connection" in name or "Proxy" in name:
+        return "no connection"
+    return name
+
+
+def how_long(seconds):
+    m = int(seconds / 60 + 0.5)
+    if m < 1:
+        return "under a minute"
+    if m < 60:
+        return "%d min" % m
+    return "%d h %02d min" % (m // 60, m % 60)
+
+
+class Net:
+    """What the download threads share: the pace, the pauses, and which of LINZ's servers are answering"""
+
+    def __init__(self, rate):
+        self.rate = float(rate)
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.gate = threading.Event()  # shut while LINZ isn't answering at all
+        self.gate.set()
+        self.reason = None  # the Halt that stopped the run
+        self.next = 0.0  # when the next tile may be asked for (time.monotonic)
+        self.hold = 0.0  # nobody asks before this: LINZ said to slow down
+        self.fails = 0  # answers that didn't come, in a row, whatever the tile
+        self.refusals = 0  # "not with this key", in a row
+        self.busy_since = None  # the first "too many requests" since a tile last came
+        self.rest = {}  # server -> left alone until
+        self.strikes = {}  # server -> times in a row it has been left alone
+        self.checking = False
+        self.alive = None  # does a tile known to be there still come? (the Source's)
+        self.asked = 0  # requests sent to LINZ
+        self.again = 0  # of those, a tile's second and later ones
+
+    def halt(self, why):
+        """Stop everything; returns the reason to raise (the first one given, if several threads have one)"""
+        with self.lock:
+            if self.reason is None:
+                self.reason = why
+            why = self.reason
+        self.stop.set()
+        self.gate.set()
+        return why
+
+    def nap(self, seconds):
+        """Wait, in short steps: a stop ends it at once, and on Windows Ctrl+C is only noticed between steps"""
+        end = time.monotonic() + max(0.0, seconds)
+        while True:
+            left = end - time.monotonic()
+            if self.stop.wait(max(0.0, min(0.5, left))):
+                raise Stopped()
+            if left <= 0.5:
+                return
+
+    def turn(self, again=False, probe=False):
+        """Wait for this thread's turn to ask LINZ for something"""
+        while not probe and not self.gate.wait(0.5):
+            if self.stop.is_set():
+                raise Stopped()
+        with self.lock:
+            now = time.monotonic()
+            at = max(self.next, self.hold, now)
+            self.next = at + 1.0 / self.rate
+            self.asked += 1
+            if again:
+                self.again += 1
+        self.nap(at - now)
+
+    def pick(self, i):
+        """A tile server for this try: the i-th, or the next one that isn't being left alone"""
+        now = time.monotonic()
+        with self.lock:
+            for k in range(len(HOSTS)):
+                h = HOSTS[(i + k) % len(HOSTS)]
+                if self.rest.get(h, 0.0) <= now:
+                    return h
+        return HOSTS[i % len(HOSTS)]
+
+    def ok(self, host=None):
+        """A tile came"""
+        with self.lock:
+            self.fails = 0
+            self.refusals = 0
+            self.busy_since = None
+            if host:
+                self.rest.pop(host, None)
+                self.strikes.pop(host, None)
+
+    def trouble(self, host, what):
+        """A tile didn't come (no answer, a broken one, or LINZ's own trouble)"""
+        note = None
+        check = False
+        with self.lock:
+            self.fails += 1
+            now = time.monotonic()
+            if host and self.rest.get(host, 0.0) <= now:
+                k = self.strikes.get(host, 0)
+                self.strikes[host] = k + 1
+                rest = min(600.0, HOST_REST * 2 ** k)
+                self.rest[host] = now + rest
+                note = "  LINZ's server tiles-%s: %s. Leaving it alone for %s; the others carry on" % (
+                    host, what, how_long(rest) if rest >= 60 else "%d s" % rest)
+            if self.fails >= OUTAGE and not self.checking and self.alive:
+                self.checking = check = True
+        if note:
+            say(note)
+        if check:
+            self.outage()
+
+    def outage(self):
+        """Many answers missing in a row: is LINZ (or the internet) gone? If a tile known to be there doesn't come
+        either, hold every thread until it does."""
+        try:
+            self.gate.clear()
+            if self.alive():
+                return
+            k = 0
+            while True:
+                wait_s = OUTAGE_WAITS[min(k, len(OUTAGE_WAITS) - 1)]
+                say("  No answer from LINZ: it, or the internet here, is down. Looking again in %s "
+                    "(nothing is lost; Ctrl+C stops)" % (how_long(wait_s) if wait_s >= 60 else "%d s" % wait_s))
+                self.nap(wait_s)
+                if self.alive():
+                    say("  LINZ is answering again: carrying on")
+                    return
+                k += 1
+        finally:
+            with self.lock:
+                self.fails = 0
+                self.checking = False
+            self.gate.set()
+
+    def slow(self, seconds, hint):
+        """LINZ said "too many requests": everyone waits, then asks a little slower"""
+        now = time.monotonic()
+        with self.lock:
+            if self.busy_since is None:
+                self.busy_since = now
+            too_long = now - self.busy_since > BUSY_LIMIT
+            first = self.hold <= now
+            if first and not too_long:
+                self.hold = now + seconds
+                self.rate = max(1.0, self.rate * 0.75)
+            rate = self.rate
+        if too_long:
+            raise self.halt(Halt("LINZ has answered \"too many requests\" and nothing else for %d minutes. %s"
+                                 % (BUSY_LIMIT // 60, hint)))
+        if first:
+            say("  LINZ asked to slow down: waiting %d s, then asking for no more than %.1f tiles a second"
+                % (seconds, rate))
+
+    def refused(self, msg):
+        """LINZ answered "not with this key". Once could be a slip; several tiles in a row isn't."""
+        with self.lock:
+            self.refusals += 1
+            many = self.refusals >= REFUSALS
+        if many:
+            raise self.halt(Halt(msg))
+
+
+class Source:
+    """Where the tiles come from: the PC (kept from earlier), LINZ, or made up (--synthetic)"""
+
+    def __init__(self, key, cache, net, synthetic, limit=0, aerial_fmt="webp"):
         self.key = key
         self.cache = cache
-        self.rate = rate
+        self.net = net
         self.synthetic = synthetic
-        self.limit = limit  # tiles to ask LINZ for in this run (0: no limit); the cache doesn't count
+        self.limit = limit  # requests to LINZ in this run (0: no limit); tiles from the PC don't count
         self.aerial_fmt = aerial_fmt
-        self.fetched = 0
-        self.last = 0.0
-        self.session = None
+        self.local = threading.local()
+        self.once = threading.Lock()
+        self.probe = None  # (layer, z, x, y) of a tile that came: tells "LINZ is gone" from "this tile won't come"
+        self.dirs = set()
+        self.unkept = 0
+        self.requests = None
         if not synthetic:
-            import requests
-            self.session = requests.Session()
-            self.session.headers["User-Agent"] = "kerchunk-deck-mappack/1"
+            try:
+                import requests
+            except ImportError:
+                raise Halt("This needs requests: python -m pip install requests")
+            self.requests = requests
+            net.alive = self.alive
 
-    def where(self, layer, z, x, y):
-        """The tile's URL and its place in the cache"""
+    def where(self, layer, z, x, y, host=None):
+        """The tile's address (from one of the topo servers) and its place on the PC"""
         if layer == AERIAL:
             f = self.aerial_fmt
             return (BASEMAPS_URL.format(z=z, x=x, y=y, fmt=f, key=self.key),
                     os.path.join(self.cache, "aerial-" + f, str(z), str(x), "%d.%s" % (y, f)))
-        return (URL.format(s="abcd"[(x + y) % 4], key=self.key, layer=layer, z=z, x=x, y=y),
-                os.path.join(self.cache, str(layer), str(z), str(x), f"{y}.png"))
+        return (URL.format(s=host or HOSTS[(x + y) % len(HOSTS)], key=self.key, layer=layer, z=z, x=x, y=y),
+                os.path.join(self.cache, str(layer), str(z), str(x), "%d.png" % y))
 
-    def get(self, layer, z, x, y):
-        if self.synthetic:
-            return synthetic_photo(z, x, y) if layer == AERIAL else synthetic_tile(z, x, y)
-        url, path = self.where(layer, z, x, y)
-        if os.path.exists(path):
+    def ask(self, url):
+        """One request: (status, body, Retry-After). Each thread keeps its own connections open, but not one that
+        has sat unused (a server left alone for a while, a pause): those can die without a word, and the next
+        tile asked over one would wait for nothing."""
+        now = time.monotonic()
+        s = getattr(self.local, "s", None)
+        if s is None:
+            s = self.local.s = self.requests.Session()
+            s.headers["User-Agent"] = "kerchunk-deck-mappack/" + VERSION
+            self.local.used = {}
+        server = url.split("/", 3)[2]
+        if now - self.local.used.get(server, now) > IDLE:
+            s.close()  # every connection of this thread's: they're made again as they're needed
+            self.local.used.clear()
+        self.local.used[server] = now
+        r = s.get(url, timeout=TIMEOUT)
+        return r.status_code, r.content, r.headers.get("Retry-After")
+
+    def key_msg(self, layer, status):
+        if layer == AERIAL:
+            return ("LINZ Basemaps refused the key (HTTP %d). A standard key lasts 90 days: get a new one at "
+                    "basemaps.linz.govt.nz and run it again. Everything so far is kept." % status)
+        return ("LINZ refused the key (HTTP %d). Check the LINZ Data Service key (data.linz.govt.nz, your name, "
+                "API Keys) and run it again. Everything so far is kept." % status)
+
+    @staticmethod
+    def no_key(layer, status):
+        return status in (401, 403) or (layer == AERIAL and status == 400)
+
+    def ready(self, layer, z):
+        """Before the first tile is asked for: does a tile that's certainly there come with this key? A wrong key
+        or a dead connection is said now, not found out as a map full of holes."""
+        if self.probe:
+            return
+        with self.once:
+            if self.probe:
+                return
+            x, y = (int(v) for v in lonlat_to_tile(PROBE[0], PROBE[1], z))
+            hosts = HOSTS if layer != AERIAL else (None,)
+            why = "no answer"
+            bad = 0
+            while bad < 2 * len(hosts):
+                self.net.turn(probe=True)
+                try:
+                    status, body, after = self.ask(self.where(layer, z, x, y, hosts[bad % len(hosts)])[0])
+                except Exception as e:
+                    why = brief(e)
+                else:
+                    if status == 200 and decode(body) is not None:
+                        self.probe = (layer, z, x, y)
+                        return
+                    if status == 429:
+                        self.net.slow(self.busy_wait(after), self.busy_hint(layer))
+                        continue
+                    if self.no_key(layer, status):
+                        raise self.net.halt(Halt(self.key_msg(layer, status)))
+                    why = "HTTP %d" % status if status != 200 else "what came wasn't a tile"
+                bad += 1
+                if bad == len(hosts):
+                    self.net.nap(3)
+            raise self.net.halt(Halt(
+                "LINZ didn't send a test tile (%s). Check the internet connection and the key, then run it again."
+                % why))
+
+    def alive(self):
+        """Is LINZ there? Asked when many tiles in a row didn't come: the tile that came at the start is asked for
+        again. Any answer but "our servers are in trouble" (HTTP 5xx) counts: a tile, "slow down", "not with this
+        key" are each dealt with where the tiles are asked for."""
+        layer, z, x, y = self.probe
+        for host in (HOSTS if layer != AERIAL else (None,)):
+            self.net.turn(probe=True)
+            try:
+                if self.ask(self.where(layer, z, x, y, host)[0])[0] < 500:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def cached(self, path):
+        """The tile kept on the PC: (True, picture or None for "LINZ has nothing there"), or (False, None) when it
+        isn't there. A damaged one (cut short by a crash or a full disk) is thrown away and counts as not there."""
+        try:
             with open(path, "rb") as f:
                 data = f.read()
-            return Image.open(io.BytesIO(data)) if data else None
-        if self.limit and self.fetched >= self.limit:
-            raise FetchLimit()
-        wait = self.last + 1.0 / self.rate - time.time()
-        if wait > 0:
-            time.sleep(wait)
-        self.last = time.time()
-        self.fetched += 1
-        for attempt in range(5):
+        except FileNotFoundError:
+            return False, None
+        except OSError:
+            return False, None  # can't be read just now: LINZ is asked again
+        if not data:
+            return True, None
+        img = decode(data)
+        if img is None:
             try:
-                r = self.session.get(url, timeout=30)
-                if r.status_code == 200:
-                    data = r.content
-                    break
-                if r.status_code in (204, 404):
-                    data = b""
-                    break
-                if layer == AERIAL and r.status_code in (400, 401, 403):
-                    sys.exit("LINZ Basemaps refused the key (HTTP %d). A standard key lasts 90 days: get a new one "
-                             "at basemaps.linz.govt.nz." % r.status_code)
-                if r.status_code in (401, 403):
-                    sys.exit("LINZ refused the key (HTTP %d). Check LINZ_LDS_KEY." % r.status_code)
-                if r.status_code == 429:  # too fast for LINZ: wait a minute
-                    print("  LINZ asked to slow down: waiting a minute")
-                    time.sleep(60)
+                os.remove(path)
+            except OSError:
+                pass
+            return False, None
+        return True, img
+
+    def keep(self, path, data):
+        """Keep a tile on the PC: written beside its place and then moved into it, so a crash, a full disk or
+        Ctrl+C can never leave half a tile that a later run would take for a whole one."""
+        tmp = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())
+        try:
+            d = os.path.dirname(path)
+            if d not in self.dirs:
+                os.makedirs(d, exist_ok=True)
+                self.dirs.add(d)
+            with open(tmp, "wb") as f:
+                f.write(data)
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:  # Windows: something (a virus scanner) has the new file open for a moment
+                    time.sleep(0.05 * (attempt + 1))
+            raise PermissionError("the file stays in use")
+        except OSError as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            if e.errno == errno.ENOSPC:
+                raise self.net.halt(Halt(
+                    "The PC's disk is full: the downloaded tiles are kept in %s. Free some space and run it again "
+                    "(nothing is lost)." % self.cache))
+            with self.net.lock:
+                self.unkept += 1
+                n = self.unkept
+            if n >= 20:
+                raise self.net.halt(Halt("Tiles can't be kept in %s (%s). Check that folder can be written to, "
+                                         "or name another with --cache." % (self.cache, e.strerror or e)))
+            # this tile goes into the map all the same; it just isn't kept, so another run would ask for it again
+
+    def download(self, layer, z, x, y):
+        """Ask LINZ for a tile: its picture, or None where LINZ has nothing. Raises Failed when it won't come."""
+        net = self.net
+        self.ready(layer, z)
+        first = (x + y) % len(HOSTS)
+        n = bad = 0
+        nothing = False
+        why = "no answer"
+        while bad < TRIES:
+            if self.limit and net.asked >= self.limit:
+                raise net.halt(FetchLimit())
+            host = net.pick(first + n) if layer != AERIAL else None
+            url, path = self.where(layer, z, x, y, host)
+            net.turn(again=n > 0)
+            n += 1
+            try:
+                status, body, after = self.ask(url)
+            except Exception as e:
+                why = brief(e)
+                net.trouble(host, why)
+            else:
+                if status == 200:
+                    img = decode(body)
+                    if img is not None:
+                        net.ok(host)
+                        self.keep(path, body)
+                        return img
+                    why = "a damaged tile came"
+                    net.trouble(host, why)
+                elif status in (204, 404):
+                    if nothing:
+                        net.ok(host)
+                        self.keep(path, b"")
+                        return None
+                    # "nothing there" is kept for good, and its square stays empty at every closer zoom, so it's
+                    # only believed the second time (from another server, where there are several)
+                    nothing = True
+                    net.nap(0.2 + random.random() * 0.3 if layer == AERIAL else 0)
                     continue
-            except Exception as e:  # network trouble: try again
-                print("  retry %s/%s/%s: %s" % (z, x, y, e))
-            time.sleep(2 ** attempt)
-        else:
-            return None
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(data)
-        return Image.open(io.BytesIO(data)) if data else None
+                elif status == 429:
+                    net.slow(self.busy_wait(after), self.busy_hint(layer))
+                    continue  # not this tile's fault: it doesn't lose a try
+                elif self.no_key(layer, status):
+                    net.refused(self.key_msg(layer, status))
+                    why = "LINZ refused it (HTTP %d)" % status
+                else:  # LINZ's own trouble with this tile: the next try goes to another server anyway
+                    why = "LINZ's trouble (HTTP %d)" % status
+                    net.trouble(None, why)
+            bad += 1
+            if bad < TRIES:
+                net.nap(BACKOFF[min(bad, len(BACKOFF)) - 1] * (0.5 + random.random()))
+        raise Failed(why)
+
+    @staticmethod
+    def busy_wait(after):
+        """How long to wait when told "too many requests": what LINZ says (Retry-After), within reason"""
+        try:
+            return min(BUSY_WAIT[1], max(BUSY_WAIT[0], int(after)))
+        except (TypeError, ValueError):
+            return min(BUSY_WAIT[1], 60)
+
+    @staticmethod
+    def busy_hint(layer):
+        if layer == AERIAL:
+            return ("With a standard Basemaps key that's most likely the month's 1,000,000 tiles used up: run it "
+                    "again next month (everything so far is kept), or ask basemaps@linz.govt.nz for a developer "
+                    "key.")
+        return "Everything so far is kept: run it again later, with a lower --rate."
+
+    def tile(self, layer, z, x, y):
+        """(picture or None, where it came from: "pc", "linz" or "made")"""
+        if self.synthetic:
+            return (synthetic_photo(z, x, y) if layer == AERIAL else synthetic_tile(z, x, y)), "made"
+        found, img = self.cached(self.where(layer, z, x, y)[1])
+        if found:
+            return img, "pc"
+        return self.download(layer, z, x, y), "linz"
+
+
+def tile_job(src, layer, z, x, y, pack):
+    """One tile, in a worker thread: ("T", its packed bytes), ("E", None) for no map there, or ("F", why), with
+    where it came from"""
+    origin = "linz"
+    try:
+        img, origin = src.tile(layer, z, x, y)
+        if img is None or is_empty(img):
+            return "E", None, origin
+        return "T", pack(img), origin
+    except Failed as e:
+        return "F", str(e), origin
+    except (Halt, Stopped):
+        raise
+    except Exception as e:  # one odd tile mustn't end a day's run: it's reported, and tried again next time
+        return "F", "%s: %s" % (type(e).__name__, str(e).replace(src.key or "\0", "<key>")), origin
 
 
 def synthetic_tile(z, x, y):
@@ -288,143 +755,481 @@ def synthetic_photo(z, x, y):
     return img
 
 
-def write_block(zdir, z, cx, cy, items, fmt):
-    """One file: block (cx, cy)'s tiles, items {(x, y): bytes}. Written beside the old one, then put in its place."""
-    index = bytearray(BLOCK * BLOCK * 8)
-    body = bytearray()
-    base = 32 + len(index)
-    for (x, y), data in sorted(items.items(), key=lambda t: (t[0][1], t[0][0])):
-        e = ((y % BLOCK) * BLOCK + (x % BLOCK)) * 8
-        struct.pack_into("<II", index, e, base + len(body), len(data))
-        body += data
-    hdr = b"TDPK" + struct.pack("<HBBII", 1, z, fmt, cx, cy)
-    hdr += bytes(32 - len(hdr))
+def block_sig(recipe, layer, z, tiles):
+    """The mark of a finished block: what it was made from (the map, how it's packed) and every tile that was
+    looked at for it. A block on the card with the same mark needs nothing more."""
+    h = hashlib.blake2b(digest_size=8)
+    h.update(("%s|%s|%d|" % (recipe, layer, z)).encode())
+    for x, y in tiles:
+        h.update(struct.pack("<II", x, y))
+    return h.digest()
+
+
+def read_block(path, z, fmt, cx, cy, sig, deep=False):
+    """The tiles (x, y) in a finished block on the card: None if the file isn't there, isn't whole, or doesn't carry
+    this mark. deep (--verify): its contents are read back and checked against its checksum too."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(HDR + INDEX)
+            if len(head) != HDR + INDEX or head[:4] != b"TDPK":
+                return None
+            if struct.unpack_from("<HBBII", head, 4) != (1, z, fmt, cx, cy) or head[16:24] != sig or sig == NOSIG:
+                return None
+            crc, count = struct.unpack_from("<II", head, 24)
+            ents = struct.unpack_from("<%dI" % (2 * BLOCK * BLOCK), head, HDR)
+            tiles = set()
+            end = HDR + INDEX
+            for e in range(BLOCK * BLOCK):
+                n = ents[2 * e + 1]
+                if n:
+                    if ents[2 * e] != end:  # the tiles follow one another, in the index's order
+                        return None
+                    end += n
+                    tiles.add((cx * BLOCK + e % BLOCK, cy * BLOCK + e // BLOCK))
+            if end != size or len(tiles) != count:
+                return None
+            if deep:
+                c = zlib.crc32(head[HDR:])
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    c = zlib.crc32(chunk, c)
+                if c != crc:
+                    return None
+            return tiles
+    except OSError:
+        return None
+
+
+def write_block(zdir, z, cx, cy, items, fmt, sig=NOSIG, nap=time.sleep, waits=None):
+    """One file: block (cx, cy)'s tiles, items {(x, y): bytes}. The header carries the block's mark (NOSIG: not
+    finished) and a checksum of the rest. It's written beside the old file, pushed all the way to the card, then put
+    in the old one's place; a write the card doesn't take is tried again after each of waits (CARD_WAITS). Returns
+    the file's size; raises CardError when the card won't have it."""
+    order = sorted(items, key=lambda t: (t[1], t[0]))
+    index = bytearray(INDEX)
+    at = HDR + INDEX
+    for x, y in order:
+        struct.pack_into("<II", index, ((y % BLOCK) * BLOCK + (x % BLOCK)) * 8, at, len(items[(x, y)]))
+        at += len(items[(x, y)])
+    crc = zlib.crc32(index)
+    for k in order:
+        crc = zlib.crc32(items[k], crc)
+    hdr = b"TDPK" + struct.pack("<HBBII", 1, z, fmt, cx, cy) + sig + struct.pack("<II", crc, len(order))
     path = os.path.join(zdir, "%d_%d.tdp" % (cx, cy))
-    with open(path + ".part", "wb") as f:
-        f.write(hdr + index + body)
-    os.replace(path + ".part", path)
+    part = path + ".part"
+    waits = CARD_WAITS if waits is None else waits
+    for attempt in range(len(waits) + 1):
+        try:
+            os.makedirs(zdir, exist_ok=True)
+            with open(part, "wb", buffering=1 << 20) as f:
+                f.write(hdr)
+                f.write(index)
+                for k in order:
+                    f.write(items[k])
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(part, path)
+            if os.path.getsize(path) != at:
+                raise OSError("it came out the wrong size")
+            return at
+        except OSError as e:
+            why = e.strerror or str(e)
+            if e.errno == errno.ENOSPC:
+                raise CardError("no room left", True)
+            if attempt == len(waits):
+                raise CardError(why)
+            say("  The card didn't take %s (%s): trying again in %d s" % (os.path.basename(path), why, waits[attempt]))
+            nap(waits[attempt])
 
 
-def main():
+class Card:
+    """Where the map goes, and whether it's taking writes. One that isn't mustn't stop the download, which is the
+    slow part: the tiles are kept on the PC, and the next run makes the rest of the map from them without asking
+    LINZ for anything."""
+
+    def __init__(self):
+        self.ok = True
+        self.strikes = 0  # blocks in a row it wouldn't take
+        self.look_at = 0.0  # when it's next tried, once it has stopped taking them
+        self.why = ""
+        self.missed = []  # the files that should be on it and aren't
+
+    def write(self, zdir, z, cx, cy, items, fmt, sig, nap):
+        """Write a block: True if it's on the card"""
+        path = os.path.join(zdir, "%d_%d.tdp" % (cx, cy))
+        if not self.ok and time.monotonic() < self.look_at:
+            self.missed.append(path)
+            return False
+        try:
+            write_block(zdir, z, cx, cy, items, fmt, sig, nap, None if self.ok else ())
+        except CardError as e:
+            self.missed.append(path)
+            self.why = str(e)
+            self.strikes += 1
+            self.look_at = time.monotonic() + CARD_LOOK
+            if self.ok and (e.full or self.strikes >= 2):
+                self.ok = False
+                say("  %s. The download carries on without it, and it's tried again every %s. Nothing is lost: the "
+                    "tiles are kept on the PC, and the next run writes what's missing from them."
+                    % ("There's no room left where the map goes" if e.full
+                       else "The card isn't taking writes (%s)" % e,
+                       how_long(CARD_LOOK) if CARD_LOOK >= 60 else "%d s" % CARD_LOOK))
+            elif self.ok:
+                say("  %s couldn't be written (%s). Carrying on: its tiles are kept on the PC, and the next run "
+                    "writes it." % (os.path.basename(path), e))
+            return False
+        if not self.ok:
+            self.ok = True
+            say("  The card is taking writes again")
+        self.strikes = 0
+        return True
+
+
+class Progress:
+    """The lines that say how a zoom is going: what was already there, what's being downloaded, how long to go"""
+
+    def __init__(self, total):
+        self.total = total
+        self.looked = self.card = self.pc = self.new = 0
+        self.shown = 0
+        self.shown_at = time.monotonic()
+        self.marks = [(self.shown_at, 0, 0)]  # (when, tiles not already on the card, downloaded)
+
+    def add(self, origin):
+        self.looked += 1
+        if origin == "linz":
+            self.new += 1
+        elif origin == "pc":
+            self.pc += 1
+
+    def skip(self, n):
+        self.looked += n
+        self.card += n
+
+    def show(self, force=False):
+        now = time.monotonic()
+        if self.looked == self.shown and not force:
+            return
+        if not force and self.looked // 500 == self.shown // 500 and now - self.shown_at < 30:
+            return
+        self.marks.append((now, self.looked - self.card, self.new))
+        while len(self.marks) > 2 and now - self.marks[1][0] > 120:
+            self.marks.pop(0)
+        t0, done0, new0 = self.marks[0]
+        parts = []
+        if self.card:
+            parts.append("%d already on the card" % self.card)
+        if self.pc:
+            parts.append("%d from the PC" % self.pc)
+        if self.new:
+            pace = (self.new - new0) / (now - t0) if now - t0 >= 5 else 0
+            parts.append("%d downloaded%s" % (self.new, ", %.1f a second" % pace if pace else ""))
+            rate = (self.looked - self.card - done0) / (now - t0) if now - t0 >= 15 else 0
+            if rate > 0 and self.looked < self.total:
+                left = how_long((self.total - self.looked) / rate)
+                parts.append("%s to go at this zoom" % (left if left.startswith("under") else "about " + left))
+        say("  %d / %d%s" % (self.looked, self.total, "   (" + ", ".join(parts) + ")" if parts else ""))
+        self.shown = self.looked
+        self.shown_at = now
+
+
+def gather(pool, src, layer, z, tiles, pack, prog):
+    """Get and pack these tiles, several at once: ({(x, y): bytes} for those with map, [((x, y), why)] for those
+    that wouldn't come)"""
+    net = src.net
+    results = queue.Queue()  # the jobs as they finish
+    futs = {}
+    for x, y in tiles:
+        f = pool.submit(tile_job, src, layer, z, x, y, pack)
+        futs[f] = (x, y)
+        f.add_done_callback(results.put)
+    items, failed = {}, []
+    left = len(futs)
+    try:
+        while left:
+            try:
+                f = results.get(timeout=0.5)  # short waits, so Ctrl+C is noticed on Windows too
+            except queue.Empty:
+                if prog:
+                    prog.show()
+                continue
+            left -= 1
+            try:
+                kind, data, origin = f.result()
+            except Stopped:
+                raise net.reason or Stopped()
+            if kind == "T":
+                items[futs[f]] = data
+            elif kind == "F":
+                failed.append((futs[f], data))
+            if prog:
+                prog.add(origin if kind != "F" else None)
+                prog.show()
+    except BaseException:
+        net.stop.set()
+        for f in futs:
+            f.cancel()
+        raise
+    return items, failed
+
+
+def stay_awake():
+    """Windows: don't let the PC go to sleep while this runs (the screen still can)"""
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+    except Exception:
+        pass
+
+
+def free_text(path):
+    try:
+        return "%.1f GB free" % (shutil.disk_usage(path).free / 1e9)
+    except OSError:
+        return "free space unknown"
+
+
+def build(a, src, pool, outdir, islands):
+    """The whole pack, zoom by zoom, block by block. Returns the tiles that wouldn't come, and the card (with the
+    files it wouldn't take)."""
+    net = src.net
+    card = Card()
+    if a.aerial:
+        fmt = FMT_JPEG
+        recipe = "kd%s|aerial|%s|q%d" % (VERSION, "made" if a.synthetic else src.aerial_fmt, a.quality)
+
+        def pack(img):
+            return encode_jpeg(img, a.quality)
+    else:
+        fmt = FMT_PALETTE
+        recipe = "kd%s|topo|%s|c%d" % (VERSION, "made" if a.synthetic else "linz", a.colors)
+
+        def pack(img):
+            return encode_tile(img, a.colors)
+
+    have = None  # the tiles with map in them at the zoom before: only their children are looked at
+    lost = []  # (z, x, y, why): tiles that wouldn't come
+    total_bytes = 0
+    started = time.time()
+    for z in range(a.min_zoom, a.max_zoom + 1):
+        if a.aerial:
+            layer, name = AERIAL, "aerial photos"
+        elif z >= a.topo50_from:
+            layer, name = LAYER_TOPO50, "Topo50"
+        else:
+            layer, name = LAYER_TOPO250, "Topo250"
+        if have is None:
+            todo = list(start_tiles(z))
+        else:
+            todo = [(2 * x + dx, 2 * y + dy) for (x, y) in have for dx in (0, 1) for dy in (0, 1)
+                    if tile_touches_area(2 * x + dx, 2 * y + dy, z)]
+        say("zoom %d (%s): %s to look at" % (z, name, plural(len(todo), "tile")))
+        blocks = {}
+        for x, y in todo:
+            blocks.setdefault((x // BLOCK, y // BLOCK), []).append((x, y))
+        zdir = os.path.join(outdir, str(z))
+        try:
+            for leftover in os.listdir(zdir):
+                if leftover.endswith(".part"):  # a write that a stop or a crash cut short
+                    os.remove(os.path.join(zdir, leftover))
+        except OSError:
+            pass  # not there yet; or the card's trouble, which is found (and said) when a block is written
+        prog = Progress(len(todo))
+        now = set()  # this zoom's tiles with map
+        maybe = set()  # and those that wouldn't come: their children are looked at all the same
+        size = files = kept = 0
+        for cx, cy in sorted(blocks):
+            tiles = sorted(blocks[(cx, cy)], key=lambda t: (t[1], t[0]))
+            path = os.path.join(zdir, "%d_%d.tdp" % (cx, cy))
+            sig = block_sig(recipe, layer, z, tiles)
+            there = read_block(path, z, fmt, cx, cy, sig, a.verify)
+            if there is not None:  # finished by an earlier run: nothing to do
+                now |= there
+                files += 1
+                kept += 1
+                size += os.path.getsize(path) - HDR - INDEX
+                prog.skip(len(tiles))
+                prog.show()
+                continue
+            if a.verify and read_block(path, z, fmt, cx, cy, sig) is not None:
+                say("  %s on the card is damaged: making it again" % os.path.basename(path))
+            items, failed = gather(pool, src, layer, z, tiles, pack, prog)
+            for pause in AGAIN:
+                if not failed:
+                    break
+                say("  %s in this block didn't come (%s): another go in %d s"
+                    % (plural(len(failed), "tile"), failed[-1][1], pause))
+                net.nap(pause)
+                more, failed = gather(pool, src, layer, z, [xy for xy, _ in failed], pack, None)
+                items.update(more)
+            for (x, y), why in failed:
+                lost.append((z, x, y, why))
+                maybe.add((x, y))
+            if items:
+                if card.write(zdir, z, cx, cy, items, fmt, NOSIG if failed else sig, net.nap):
+                    files += 1
+                    size += sum(len(v) for v in items.values())
+                now.update(items)
+        prog.show(force=prog.looked != prog.shown)
+        total_bytes += size
+        say("  %s with map, %.1f MB, %s%s" % (
+            plural(len(now), "tile"), size / 1e6, plural(files, "file"),
+            " (%d of them finished before)" % kept if kept else ""))
+        have = now | maybe
+        if not have:
+            break
+    if not card.missed:  # with the map itself not all on the card, the next run writes this
+        try:
+            with open(os.path.join(outdir, "info.txt"), "w") as f:
+                # The first line is what the T-Deck's Settings shows (24 characters)
+                f.write("%s %s\n" % ("Part map" if a.bbox else islands, time.strftime("%Y-%m-%d")))
+                part = ", part (--bbox %s)" % a.bbox if a.bbox else ""
+                if a.aerial:
+                    f.write("LINZ Basemaps aerial photos, JPEG quality %d%s\n" % (a.quality, part))
+                    f.write("Sourced from LINZ. CC BY 4.0\n")
+                    f.write("zoom %d-%d\n" % (a.min_zoom, a.max_zoom))
+                else:
+                    f.write("Topo250 and Topo50%s\n" % part)
+                    f.write("Sourced from Toitu Te Whenua LINZ, CC BY 4.0\n")
+                    f.write("zoom %d-%d, Topo50 from %d\n" % (a.min_zoom, a.max_zoom, a.topo50_from))
+        except OSError as e:
+            card.missed.append(os.path.join(outdir, "info.txt"))
+            card.why = e.strerror or str(e)
+    asked = ""
+    if not a.synthetic:
+        asked = ". LINZ was asked %d times" % net.asked
+        if net.again:
+            asked += " (%d of them a second or later try)" % net.again
+    say("%s: %.0f MB in %s, %s%s" % ("Done" if not lost and not card.missed else "Finished, but not complete",
+                                      total_bytes / 1e6, outdir, how_long(time.time() - started), asked))
+    return lost, card
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, help="the microSD card's root, or a folder to copy to it")
     ap.add_argument("--min-zoom", type=int, default=8)
     ap.add_argument("--max-zoom", type=int, default=15, help="15 is Topo50 at about 3.8 m a pixel (the default)")
     ap.add_argument("--topo50-from", type=int, default=13, help="the first zoom drawn from Topo50 (Topo250 below)")
-    ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"))
-    ap.add_argument("--rate", type=float, default=8.0, help="tile requests a second (be kind to LINZ)")
+    ap.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".tdeck-tiles"),
+                    help="where downloaded tiles are kept on this computer")
+    ap.add_argument("--rate", type=float, default=None,
+                    help="the most tiles asked of LINZ a second (be kind to LINZ): 8 for the topo maps, 12 for the "
+                         "aerial photos, whose limit is 1,000 a minute")
     ap.add_argument("--colors", type=int, default=64)
-    ap.add_argument("--workers", type=int, default=4, help="threads packing tiles")
+    ap.add_argument("--workers", type=int, default=8, help="tiles on their way, or being packed, at once")
     ap.add_argument("--synthetic", action="store_true", help="fake tiles, no download (for testing)")
     ap.add_argument("--aerial", action="store_true", help="the aerial photos (LINZ Basemaps) instead of the topo maps")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
-                    help="stop after asking LINZ for this many tiles (aerial: 950000, under a standard key's "
+                    help="stop after asking LINZ this many times (aerial: 950000, under a standard key's "
                          "1,000,000 a month; topo: no limit; 0: no limit)")
     ap.add_argument("--islands", choices=sorted(ISLANDS), default="both",
                     help="both (the default), north or south; Stewart Island comes with the South Island")
     ap.add_argument("--bbox", help="only lon0,lat0,lon1,lat1 (a smaller pack, or a test)")
-    a = ap.parse_args()
+    ap.add_argument("--verify", action="store_true",
+                    help="read back every finished block on the card and make a damaged one again")
+    a = ap.parse_args(argv)
     global BBOX, AREA
     AREA, islands = ISLANDS[a.islands]
-    if a.bbox:
-        BBOX = tuple(float(v) for v in a.bbox.split(","))
-
-    key = None
-    if not a.synthetic and a.aerial:
-        key = os.environ.get("LINZ_BASEMAPS_KEY") or getpass.getpass(
-            "LINZ Basemaps API key, or a tile link with it in (not saved): ")
-        m = re.search(r"[?&]api=([^&\s]+)", key or "")
-        key = m.group(1) if m else (key or "").strip()
-        if not key:
-            sys.exit("A LINZ Basemaps key is needed (basemaps.linz.govt.nz)")
-    elif not a.synthetic:
-        key = os.environ.get("LINZ_LDS_KEY") or getpass.getpass("LINZ Data Service API key (not saved): ")
-        if not key:
-            sys.exit("A LINZ Data Service key is needed (data.linz.govt.nz, My Account, API keys)")
-    limit = a.max_fetch if a.max_fetch is not None else (950000 if a.aerial else 0)
     try:
-        from PIL import features
-        aerial_fmt = "webp" if features.check("webp") else "jpeg"
-    except Exception:
-        aerial_fmt = "jpeg"
-    fetch = Fetcher(key, a.cache, a.rate, a.synthetic, limit, aerial_fmt)
-    outdir = os.path.join(a.out, "maps", AERIAL if a.aerial else "topo")
-    os.makedirs(outdir, exist_ok=True)
-    fmt = FMT_JPEG if a.aerial else FMT_PALETTE
+        BBOX = tuple(float(v) for v in a.bbox.split(",")) if a.bbox else None
+        if BBOX and len(BBOX) != 4:
+            raise ValueError
+    except ValueError:
+        ap.error("--bbox is four numbers: lon0,lat0,lon1,lat1")
+    if a.workers < 1 or (a.rate is not None and a.rate <= 0):
+        ap.error("--workers and --rate must be more than 0")
 
-    def encode(img):
-        return encode_jpeg(img, a.quality) if a.aerial else encode_tile(img, a.colors)
-
-    have = None  # the tiles with map in them at the zoom before: only their children are fetched
-    total_bytes = 0
-    started = time.time()
+    net = Net(a.rate or (12.0 if a.aerial else 8.0))
+    pool = None
+    code = 0
+    if hasattr(signal, "SIGBREAK") and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)  # Windows: Ctrl+Break stops it as Ctrl+C does
     try:
-        with ThreadPoolExecutor(max_workers=a.workers) as pool:
-            for z in range(a.min_zoom, a.max_zoom + 1):
-                if a.aerial:
-                    layer, name = AERIAL, "aerial photos"
-                elif z >= a.topo50_from:
-                    layer, name = LAYER_TOPO50, "Topo50"
-                else:
-                    layer, name = LAYER_TOPO250, "Topo250"
-                if have is None:
-                    todo = list(start_tiles(z))
-                else:
-                    todo = [(2 * x + dx, 2 * y + dy) for (x, y) in have for dx in (0, 1) for dy in (0, 1)
-                            if tile_touches_area(2 * x + dx, 2 * y + dy, z)]
-                print("zoom %d (%s): %d tiles to look at" % (z, name, len(todo)))
-                blocks = {}
-                for x, y in todo:
-                    blocks.setdefault((x // BLOCK, y // BLOCK), []).append((x, y))
-                zdir = os.path.join(outdir, str(z))
-                os.makedirs(zdir, exist_ok=True)
-                now = set()  # this zoom's tiles with map
-                size = files = looked = 0
-                for cx, cy in sorted(blocks):
-                    # one block at a time, at most a few dozen tiles waiting to be packed: little memory
-                    items, waiting = {}, []
-                    for x, y in blocks[(cx, cy)]:
-                        img = fetch.get(layer, z, x, y)
-                        if img is not None and not is_empty(img):
-                            waiting.append(((x, y), pool.submit(encode, img)))
-                            if len(waiting) >= 8 * a.workers:
-                                xy, fut = waiting.pop(0)
-                                items[xy] = fut.result()
-                        looked += 1
-                        if looked % 500 == 0:
-                            print("  %d / %d" % (looked, len(todo)))
-                    for xy, fut in waiting:
-                        items[xy] = fut.result()
-                    if items:
-                        write_block(zdir, z, cx, cy, items, fmt)
-                        files += 1
-                        size += sum(len(v) for v in items.values())
-                        now.update(items)
-                total_bytes += size
-                print("  %d tiles with map, %.1f MB, %d files" % (len(now), size / 1e6, files))
-                have = now
-                if not have:
-                    break
+        say("Kerchunk Deck map builder %s: %s, %s" % (VERSION, "aerial photos" if a.aerial else "topo maps",
+                                                       "part" if a.bbox else islands.lower()))
+        key = None
+        if not a.synthetic and a.aerial:
+            key = os.environ.get("LINZ_BASEMAPS_KEY") or getpass.getpass(
+                "LINZ Basemaps API key, or a tile link with it in (not saved): ")
+            m = re.search(r"[?&]api=([^&\s]+)", key or "")
+            key = m.group(1) if m else (key or "").strip()
+            if not key:
+                raise Halt("A LINZ Basemaps key is needed (basemaps.linz.govt.nz)")
+        elif not a.synthetic:
+            key = (os.environ.get("LINZ_LDS_KEY") or getpass.getpass("LINZ Data Service API key (not saved): "))
+            key = key.strip()
+            if not key:
+                raise Halt("A LINZ Data Service key is needed (data.linz.govt.nz, your name, API Keys)")
+        limit = a.max_fetch if a.max_fetch is not None else (950000 if a.aerial else 0)
+        try:
+            from PIL import features
+            aerial_fmt = "webp" if features.check("webp") else "jpeg"
+        except Exception:
+            aerial_fmt = "jpeg"
+        src = Source(key, a.cache, net, a.synthetic, limit, aerial_fmt)
+        outdir = os.path.join(a.out, "maps", AERIAL if a.aerial else "topo")
+        try:
+            os.makedirs(outdir, exist_ok=True)
+        except OSError as e:
+            raise Halt("Can't make the folder %s: %s. Is that the card's drive letter?" % (outdir, e.strerror or e))
+        say("The map goes to %s (%s)." % (outdir, free_text(outdir)))
+        if not a.synthetic:
+            try:
+                os.makedirs(a.cache, exist_ok=True)
+            except OSError as e:
+                raise Halt("Can't make the folder %s: %s" % (a.cache, e.strerror or e))
+            say("Downloaded tiles are kept in %s (%s). No more than %g are asked of LINZ a second."
+                % (a.cache, free_text(a.cache), net.rate))
+            stay_awake()
+        pool = ThreadPoolExecutor(max_workers=a.workers)
+        lost, card = build(a, src, pool, outdir, islands)
+        if card.missed:
+            say("%s of the map %s on the card (the last: %s: %s). Everything downloaded is kept on the PC. Check "
+                "the card is in, has room and isn't damaged (Windows: chkdsk on its drive with /f, or format it "
+                "FAT32), then run the same command again: it writes them from the tiles on the PC, and asks LINZ "
+                "for nothing it has. Or give --out a folder on the PC, and copy its maps folder to the card "
+                "afterwards." % (plural(len(card.missed), "file"), "isn't" if len(card.missed) == 1 else "aren't",
+                                 card.missed[-1], card.why))
+            code = 4
+        if lost:
+            z, x, y, why = lost[-1]
+            say("%s wouldn't come from LINZ (the last one: zoom %d, %d/%d: %s). The map works, with those "
+                "squares missing. Run the same command again: it only asks for what's missing."
+                % (plural(len(lost), "tile"), z, x, y, why))
+            code = code or 3
+    except KeyboardInterrupt:
+        net.stop.set()
+        say("\nStopped. Every tile downloaded is kept on this computer and the finished blocks are on the card: "
+            "run the same command again and it carries on.")
+        code = 130
     except FetchLimit:
-        print("Stopped after asking LINZ for %d tiles (--max-fetch): a standard Basemaps key allows 1,000,000 a "
-              "month. The tiles so far are kept: run it again next month and it carries on." % fetch.fetched)
-        sys.exit(2)
-    with open(os.path.join(outdir, "info.txt"), "w") as f:
-        # The first line is what the T-Deck's Settings shows (24 characters)
-        f.write("%s %s\n" % ("Part map" if a.bbox else islands, time.strftime("%Y-%m-%d")))
-        part = ", part (--bbox %s)" % a.bbox if a.bbox else ""
-        if a.aerial:
-            f.write("LINZ Basemaps aerial photos, JPEG quality %d%s\n" % (a.quality, part))
-            f.write("Sourced from LINZ. CC BY 4.0\n")
-            f.write("zoom %d-%d\n" % (a.min_zoom, a.max_zoom))
-        else:
-            f.write("Topo250 and Topo50%s\n" % part)
-            f.write("Sourced from Toitu Te Whenua LINZ, CC BY 4.0\n")
-            f.write("zoom %d-%d, Topo50 from %d\n" % (a.min_zoom, a.max_zoom, a.topo50_from))
-    print("Done: %.0f MB in %s, %.0f minutes, %d tiles asked of LINZ" %
-          (total_bytes / 1e6, outdir, (time.time() - started) / 60, fetch.fetched))
+        say("Stopped after asking LINZ %d times (--max-fetch): a standard Basemaps key allows 1,000,000 a month. "
+            "Everything so far is kept: run it again next month and it carries on." % net.asked)
+        code = 2
+    except (Halt, Stopped) as e:
+        net.stop.set()
+        say("\n" + str(net.reason if isinstance(e, Stopped) and net.reason else e or "Stopped."))
+        code = 1
+    finally:
+        if pool:
+            try:
+                try:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                except TypeError:  # Python 3.8
+                    pool.shutdown(wait=True)
+            except KeyboardInterrupt:
+                os._exit(130)
+        try:
+            _lines.join()  # everything said is on the screen before this returns
+        except KeyboardInterrupt:
+            pass
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

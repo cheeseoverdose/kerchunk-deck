@@ -59,7 +59,9 @@ topo or aerial photos, Enter marks a waypoint. Numbers without the Sym key: `w e
 ESP-IDF 5.5 (`idf.py build`; `idf.py merge-bin` makes the one-file image). The radio link, modem and Bluetooth
 tests and the screen drawings run on a PC: `make -C host test` and `make -C host shots` (needs zlib and Pillow).
 GitHub does the same for every push and pull request (`.github/workflows/build.yml`): the host tests, then the
-firmware with ESP-IDF v5.5.7 and no compiler warnings, then the image and its parts with their SHA-256 sums.
+firmware with ESP-IDF v5.5.7 and no compiler warnings, then the image and its parts with their SHA-256 sums. It
+also runs the map builder's own tests (`tools/mappack/test_build_mappack.py`: the script against a pretend LINZ)
+on Windows and Linux.
 
 | Folder | |
 |---|---|

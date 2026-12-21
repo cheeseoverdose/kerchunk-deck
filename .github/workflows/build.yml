@@ -4,7 +4,8 @@
 # Every push and pull request: the host tests (the link, its Reed-Solomon, the soft modem, Bluetooth's parsers), then
 # the firmware with ESP-IDF, with no compiler warnings, and the image to download: kerchunk-deck.bin, one file to
 # flash at 0x0 (README.md, Flash it), with its parts, their offsets (flasher_args.json) and SHA-256 sums. The map pack
-# isn't built here: it needs LINZ's data and a key of your own (docs/maps.md)
+# isn't built here: it needs LINZ's data and a key of your own (docs/maps.md). The script that builds it is put
+# through its paces against a pretend LINZ, on Windows too, where it's mostly run
 name: Build firmware
 
 on:
@@ -28,6 +29,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: The link, the soft modem, Bluetooth's parsers
         run: make -C host -j"$(nproc)" test
+
+  mapbuilder:
+    name: Map builder (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: "3.14"
+          - os: ubuntu-24.04
+            python: "3.9"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: What the script needs
+        run: python -m pip install requests pillow
+      - name: The script against a pretend LINZ (no real request is made)
+        run: python tools/mappack/test_build_mappack.py
 
   firmware:
     name: Firmware (T-Deck)
