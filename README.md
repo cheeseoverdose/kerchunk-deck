@@ -3,7 +3,7 @@
 # Kerchunk Deck
 
 Firmware for the LilyGO T-Deck and T-Deck Plus (433 MHz): Tramper Nav Basic's navigation and ballistics with full
-North Island Topo50 maps, and APRS messaging with DM-32UVs on a shared 70 cm channel. Between T-Decks, a short
+Topo50 maps of the North and South Islands, and APRS messaging with DM-32UVs on a shared 70 cm channel. Between T-Decks, a short
 **speed header** opens every transmission and the receiving radio picks the speed for the next one, so a link runs
 as fast as the signal allows and drops back on its own when it fades.
 
@@ -15,7 +15,7 @@ the shared level is on Tramper Nav Basic's `kerchunk-link` branch.
 
 | | |
 |---|---|
-| Maps | LINZ Topo50 and Topo250 for the whole North Island from the microSD card (`docs/maps.md`); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
+| Maps | LINZ Topo50 and Topo250 for the North and South Islands (or one) from the microSD card (`docs/maps.md`); track, waypoints, the way to go, where you are, crosshair panning, scale bar |
 | Navigation | the DM-32UV's engine: Record tracks (on at every start, after a reliable lock), track spacing, waypoints (mark, mark at the crosshair, rename, delete, nearest first), courses (make, follow, reverse), Back to start, TracBack, pointer, trip computer with sunrise and sunset, true or magnetic north |
 | Messages | APRS messages to and from DM-32UVs and T-Decks: numbers, acks, three retries, inbox and threads, typed on the keyboard |
 | Stations | everyone heard with distance and bearing, the heard map, go to a station, message it; DM-32UVs marked as shared-level only |

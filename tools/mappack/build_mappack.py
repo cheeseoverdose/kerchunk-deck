@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Kerchunk Deck Authors
-"""Build the T-Deck's North Island topo map pack.
+"""Build the T-Deck's topo map pack: New Zealand's North and South Islands, or one of them.
 
 Fetches LINZ's Topo250 (zoomed out) and Topo50 (zoomed in) map tiles from the LINZ Data Service, keeps only the
-North Island, packs them in 64-colour tiles and writes them where the T-Deck reads them:
+islands you ask for (--islands: both, the default, north or south; Stewart Island comes with the South Island),
+packs them in 64-colour tiles and writes them where the T-Deck reads them:
 
     <out>/maps/topo/<z>/<x//64>_<y//64>.tdp   and   <out>/maps/topo/info.txt
 
@@ -43,11 +44,24 @@ SEA = (206, 228, 242)
 BLOCK = 64
 BBOX = None  # (lon0, lat0, lon1, lat1): only this part (--bbox)
 
-# The North Island and its islands, generously; the line through Cook Strait keeps the South Island out
+# The North Island and its islands, generously; the line through Cook Strait is the South Island's edge too
 NORTH_ISLAND = [
     (172.3, -34.0), (179.2, -34.0), (179.2, -42.0), (175.0, -42.0), (174.75, -41.45), (174.45, -41.25),
     (174.3, -40.75), (174.2, -40.2), (172.0, -40.0), (172.0, -34.0),
 ]
+# The South Island, Stewart Island and their islands, generously: Cook Strait's line, then down the east coast
+# (Kaikoura, Banks Peninsula, Otago), round Stewart Island and up the west coast past Fiordland to Farewell Spit
+SOUTH_ISLAND = [
+    (172.0, -40.0), (174.2, -40.2), (174.3, -40.75), (174.45, -41.25), (174.75, -41.45), (175.0, -42.0),
+    (174.6, -42.4), (173.8, -43.4), (173.6, -44.0), (171.6, -45.5), (171.2, -46.0), (169.9, -46.8), (168.6, -47.5),
+    (167.2, -47.5), (166.1, -46.4), (166.1, -45.2), (167.6, -43.9), (169.8, -42.6), (170.7, -41.8), (171.4, -40.8),
+]
+ISLANDS = {
+    "both": ([NORTH_ISLAND, SOUTH_ISLAND], "Both islands"),
+    "north": ([NORTH_ISLAND], "North Island"),
+    "south": ([SOUTH_ISLAND], "South Island"),
+}
+AREA = ISLANDS["both"][0]  # the outlines a tile has to touch (--islands)
 
 
 def lonlat_to_tile(lon, lat, z):
@@ -93,12 +107,12 @@ def tile_touches_area(x, y, z):
             lon = (x + dx) / n * 360.0 - 180.0
             lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + dy) / n))))
             pts.append((lon, lat))
-    return any(in_poly(lo, la, NORTH_ISLAND) for lo, la in pts)
+    return any(in_poly(lo, la, poly) for lo, la in pts for poly in AREA)
 
 
 def start_tiles(z):
-    lons = [p[0] for p in NORTH_ISLAND]
-    lats = [p[1] for p in NORTH_ISLAND]
+    lons = [p[0] for poly in AREA for p in poly]
+    lats = [p[1] for poly in AREA for p in poly]
     x0, y0 = lonlat_to_tile(min(lons), max(lats), z)
     x1, y1 = lonlat_to_tile(max(lons), min(lats), z)
     for y in range(int(y0), int(y1) + 1):
@@ -116,7 +130,7 @@ def encode_tile(img, colors):
         rgb = rgb.resize((256, 256))
     q = rgb.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     pal = q.getpalette()[: 3 * colors]
-    used = max(q.getdata()) + 1
+    used = q.getextrema()[1] + 1  # the highest palette index in use
     out = bytearray([used & 0xFF])
     for i in range(used):
         r, g, b = pal[3 * i: 3 * i + 3]
@@ -183,9 +197,9 @@ class Fetcher:
 
 
 def synthetic_tile(z, x, y):
-    """A topo-looking test tile: land colour by a fake terrain, contour lines, a track, sea outside the island"""
+    """A topo-looking test tile: land colour by a fake terrain, contour lines, a track, sea outside the islands"""
     lon, lat = tile_center(x, y, z)
-    if not in_poly(lon, lat, NORTH_ISLAND):
+    if not any(in_poly(lon, lat, poly) for poly in AREA):
         return None
     img = Image.new("RGB", (256, 256), (235, 238, 222))
     d = ImageDraw.Draw(img)
@@ -237,9 +251,12 @@ def main():
     ap.add_argument("--colors", type=int, default=64)
     ap.add_argument("--workers", type=int, default=4, help="threads packing tiles")
     ap.add_argument("--synthetic", action="store_true", help="fake tiles, no download (for testing)")
+    ap.add_argument("--islands", choices=sorted(ISLANDS), default="both",
+                    help="both (the default), north or south; Stewart Island comes with the South Island")
     ap.add_argument("--bbox", help="only lon0,lat0,lon1,lat1 (a smaller pack, or a test)")
     a = ap.parse_args()
-    global BBOX
+    global BBOX, AREA
+    AREA, islands = ISLANDS[a.islands]
     if a.bbox:
         BBOX = tuple(float(v) for v in a.bbox.split(","))
 
@@ -280,7 +297,9 @@ def main():
             if not have:
                 break
     with open(os.path.join(outdir, "info.txt"), "w") as f:
-        f.write("Topo250 and Topo50, North Island, %s\n" % time.strftime("%Y-%m-%d"))
+        # The first line is what the T-Deck's Settings shows (24 characters)
+        f.write("%s %s\n" % ("Part map" if a.bbox else islands, time.strftime("%Y-%m-%d")))
+        f.write("Topo250 and Topo50%s\n" % (", part (--bbox %s)" % a.bbox if a.bbox else ""))
         f.write("Sourced from Toitu Te Whenua LINZ, CC BY 4.0\n")
         f.write("zoom %d-%d, Topo50 from %d\n" % (a.min_zoom, a.max_zoom, a.topo50_from))
     print("Done: %.0f MB in %s, %.0f minutes" % (total_bytes / 1e6, outdir, (time.time() - started) / 60))
