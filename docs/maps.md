@@ -23,7 +23,10 @@ python3 tools/mappack/build_mappack.py --out E:\
 builds both islands; `--islands north` or `--islands south` builds one.
 
 - It fetches only tiles that have map in them: each zoom looks only under the tiles that had map at the zoom before,
-  so the sea is skipped.
+  so sea with no map is skipped. Where Topo50 takes over (zoom 13) it looks at every tile of the islands' outline
+  instead, about 17,000 more for both islands: an island or a rock in the ocean that the zoomed-out map (Topo250)
+  leaves out is on Topo50 all the same, and is found. (It asks for the tile farthest out first; if LINZ won't
+  answer for that one, the run says so and looks only under Topo250's tiles, as versions before 4 did.)
 - It asks LINZ for no more than 8 tiles a second (`--rate`), with several on their way at once (`--workers`, 8), so
   a slow tile doesn't hold the others up. LINZ's servers keep a tile ready only once someone has asked for it, so
   seldom-viewed back country comes slower than the towns. Both islands are roughly half a million tiles, about a
@@ -69,11 +72,15 @@ own computer (no real request is made).
 
 Build the topo maps first: the photos keep to where the finished topo map on the card has something. LINZ's
 imagery covers the sea around the islands as well as the land, and the sea is most of the tiles inside the islands'
-outlines (three in four for the North Island); on the topo map open sea is one flat colour, which the topo pack
-leaves out, so its tiles at zoom 13 (3.8 km squares) are the land, the coast and what's marked in the water, and
-the photos are fetched under those. `--with-sea` takes the photos for the whole outline all the same. The topo
-map has to be a finished one (the run said Done) for the islands the photos are of: without it in `--out`, a
-whole-island photo run says so and doesn't start, since half a topo map would quietly make half a photo map.
+outlines (three in four for the North Island). The topo pack has a tile wherever Topo50 draws anything, so its
+tiles at zoom 13 (3.8 km squares) are the land, the coast, the islands, and the rocks, reefs and whatever else is
+marked in the water; the photos are fetched under those, at every zoom, and open ocean with nothing on the map is
+left out. (Where Topo50's grid lines run over the sea of a map sheet, that sea counts as map and its photos are
+kept too.) `--with-sea` takes the photos for the whole outline all the same. The topo map has to be a finished one
+(the run said Done) for the islands the photos are of: without it in `--out`, a whole-island photo run says so and
+doesn't start, since half a topo map would quietly make half a photo map. A topo map made by a builder before
+version 4 may lack an island or rock that Topo250 leaves out: the photo run says so, and running the topo command
+again first finds them (it asks LINZ only for the tiles not looked at before).
 
 The photos come from LINZ Basemaps, with a Basemaps API key (free; a different key from the topo one). A standard
 key needs no sign-up: open basemaps.linz.govt.nz, and the key is the `api=` part of any tile link it gives you (the
@@ -96,9 +103,10 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
   card. The tiles are JPEG (`--quality`, 75 by default); downloaded ones are kept in `~/.tdeck-tiles`
   (roughly 10 GB more).
 - Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`. The North
-  Island's zoom 16 alone is roughly 550,000 to 600,000 tiles, 13 to 14 hours and about 10 GB; both islands take
-  two months on a standard key. Each zoom's first line says how many tiles it is before any are fetched. Past the
-  closest zoom it has, the T-Deck magnifies the photos, as it does the topo maps.
+  Island's zoom 16 alone is somewhere between 550,000 and 800,000 tiles (13 to 19 hours, 10 GB or so), depending on
+  how much sea the topo map's tiles take in; both islands take two months on a standard key. Each zoom's first
+  line says how many tiles it is before any are fetched. Past the closest zoom it has, the T-Deck magnifies the
+  photos, as it does the topo maps.
 - A zoom is made in a folder named `<zoom>.part`, which the T-Deck doesn't look in, and gets its name when it's
   all there (the topo maps' too). So a run that stops partway, as a photo run does at the month's allowance,
   leaves a card that works: the T-Deck finds whole zooms only and enlarges the closest one it has. If a folder

@@ -31,14 +31,17 @@ the last lines say if any are missing. A write the card doesn't take is tried ag
 doesn't stop the download, and the next run writes what's missing from the tiles on the PC. --verify also reads
 back every finished block on the card and makes a damaged one again.
 
-The aerial photos keep to where the finished topo map in --out has something, so build the topo maps first:
-LINZ's imagery covers the sea around the islands too, most of the tiles inside their outlines, and the topo map's
-tiles are the land, the coast and what's marked in the water (--with-sea takes the whole outline). A standard
-Basemaps key allows 1,000,000 tiles a month, so the aerial runs stop once LINZ has been asked 950,000 times in the
-calendar month (--max-fetch; the count is kept beside the tiles, over every run): run it again the next month and
-it carries on. A zoom is made in a folder named <zoom>.part and gets its name when it's all there, so the T-Deck
-only ever finds whole zooms, and enlarges the closest one meanwhile. LINZ data is CC BY 4.0: the T-Deck's map
-shows "LINZ CC BY 4.0".
+Each zoom looks only under the tiles that had map at the zoom before, so sea with no map is passed over; where
+Topo50 takes over from Topo250 (zoom 13) every tile of the outline is looked at, so an island or a rock in the
+ocean that the zoomed-out map leaves out is found. The aerial photos keep to where the finished topo map in --out
+has something, so build the topo maps first: LINZ's imagery covers the sea around the islands too, most of the
+tiles inside their outlines, and the topo map's tiles are the land, the coast, the islands, and the rocks, reefs
+and whatever else Topo50 marks in the water (--with-sea takes the whole outline). A standard Basemaps key allows
+1,000,000 tiles a month, so the aerial runs stop once LINZ has been asked 950,000 times in the calendar month
+(--max-fetch; the count is kept beside the tiles, over every run): run it again the next month and it carries on. A
+zoom is made in a folder named <zoom>.part and gets its name when it's all there, so the T-Deck only ever finds
+whole zooms, and enlarges the closest one meanwhile. LINZ data is CC BY 4.0: the T-Deck's map shows "LINZ CC BY
+4.0".
 
 --synthetic makes a small fake pack (no download) for testing the firmware and the format.
 """
@@ -67,7 +70,8 @@ try:
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "3"
+VERSION = "4"
+WIDE = "Topo50 looked for over the whole outline"  # in a topo pack's info.txt: islands and rocks in the ocean too
 RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
 LAYER_TOPO50 = 50767
 LAYER_TOPO250 = 50798
@@ -647,6 +651,35 @@ class Source:
                 continue
         return False
 
+    def answers(self, layer, z, x, y):
+        """Does LINZ answer for this tile at all, with a picture or with "nothing there"? For a tile of a kind it
+        hasn't been asked for before (Topo50 far from any map): asked gently, and whatever comes, nothing is
+        concluded from it about the key or about LINZ. The key and the connection are tried first, on a tile
+        that's certainly there (ready)."""
+        path = self.where(layer, z, x, y)[1]
+        if self.cached(path)[0]:
+            return True
+        net = self.net
+        for attempt in range(3):
+            if self.limit and self.asked() >= self.limit:
+                raise net.halt(FetchLimit())
+            self.ready(layer, z)
+            net.turn(again=attempt > 0)
+            try:
+                status, body, after = self.ask(self.where(layer, z, x, y, net.pick((x + y) % len(HOSTS) + attempt))[0])
+            except Exception:
+                status, body, after = None, b"", None
+            if status == 200 and decode(body) is not None:
+                self.keep(path, body)
+                return True
+            if status in (204, 404):
+                return True  # nothing there: said twice before it's believed and kept, when the tile's turn comes
+            if status == 429:
+                net.slow(self.busy_wait(after), self.busy_hint(layer))
+            else:
+                net.nap(BACKOFF[min(attempt, len(BACKOFF) - 1)])
+        return False
+
     def cached(self, path):
         """The tile kept on the PC: (True, picture or None for "LINZ has nothing there"), or (False, None) when it
         isn't there. A damaged one (cut short by a crash or a full disk) is thrown away and counts as not there."""
@@ -927,9 +960,10 @@ def pack_tiles(root, top, unfinished=None):
 
 def topo_info(root):
     """What the finished topo map in root says of itself: (what it covers: "both", "north", "south", "part" for a
-    --bbox pack, or None when it doesn't say; its closest zoom, or None). None when there's no finished topo map
-    there. That's its info.txt, which a run writes last, when everything is on the card: it tells of the last run
-    that finished, whatever a later one that was stopped has added since."""
+    --bbox pack, or None when it doesn't say; its closest zoom, or None; whether Topo50 was looked for over the
+    whole outline, or it has no Topo50 at all). None when there's no finished topo map there. That's its info.txt,
+    which a run writes last, when everything is on the card: it tells of the last run that finished, whatever a
+    later one that was stopped has added since."""
     try:
         with open(os.path.join(root, "info.txt"), errors="replace") as f:
             text = f.read(4000)
@@ -941,22 +975,24 @@ def topo_info(root):
         if words in first:
             covers = name
             break
-    m = re.search(r"zoom (\d+)-(\d+)", text)
-    return covers, int(m.group(2)) if m else None
+    m = re.search(r"zoom (\d+)-(\d+)(?:, Topo50 from (\d+))?", text)
+    top = int(m.group(2)) if m else None
+    no50 = bool(m and m.group(3) and top < int(m.group(3)))
+    return covers, top, WIDE in text or no50
 
 
 def topo_mask(out, want, part):
     """Where the finished topo map in out has something, for the aerial photos to keep to: ({zoom: tiles} up to
     MASK_ZOOM, None or a word of warning), or (None, why there's nothing to keep to). LINZ's imagery covers the sea
-    around the islands too, most of the tiles inside their outlines; the topo map's sea is one flat colour, which
-    the topo pack leaves out, so its tiles are the land, the coast and what's marked in the water. The topo map has
-    to be finished for what the photos are of (want: --islands; part: a --bbox run, which may be anywhere): half a
-    topo map would quietly make half a photo map."""
+    around the islands too, most of the tiles inside their outlines; the topo pack has a tile wherever Topo50 draws
+    anything, so its tiles are the land, the coast, the islands, and the rocks and whatever else is marked in the
+    water. The topo map has to be finished for what the photos are of (want: --islands; part: a --bbox run, which
+    may be anywhere): half a topo map would quietly make half a photo map."""
     root = os.path.join(out, "maps", "topo")
     info = topo_info(root)
     if info is None:
         return None, "There's no finished topo map in %s." % root
-    covers, top = info
+    covers, top, wide = info
     if covers == "part" and not part:
         return None, "The topo map in %s is only a part of the country (made with --bbox)." % root
     if covers in ("north", "south") and covers != want and not part:
@@ -969,13 +1005,23 @@ def topo_mask(out, want, part):
         return None, "The topo map in %s can't be read (%s)." % (root, e.strerror or e)
     if not any(mask.values()):
         return None, "The topo map in %s has no tiles up to zoom %d." % (root, MASK_ZOOM)
+    top = max(mask)
+    for z in mask:  # zoomed out, the photos are wherever they'll be zoomed in: Topo50 has islands and rocks in
+        if z < top:  # the ocean that Topo250 (the topo map's zoomed-out levels) hasn't
+            mask[z] |= {(x >> (top - z), y >> (top - z)) for x, y in mask[top]}
+    notes = []
     if unfinished:
-        return mask, ("%s of that topo map %s finished (tiles that wouldn't come from LINZ, or an older builder "
-                      "made %s): where a topo tile is missing, so are the photos under it. Running the topo command "
-                      "again first puts that right." % (
-                          plural(len(unfinished), "block"), "isn't" if len(unfinished) == 1 else "aren't",
-                          "it" if len(unfinished) == 1 else "them"))
-    return mask, None
+        notes.append("%s of that topo map %s finished (tiles that wouldn't come from LINZ, or an older builder "
+                     "made %s): where a topo tile is missing, so are the photos under it." % (
+                         plural(len(unfinished), "block"), "isn't" if len(unfinished) == 1 else "aren't",
+                         "it" if len(unfinished) == 1 else "them"))
+    if not wide:
+        notes.append("That topo map hasn't had Topo50 looked for over the whole outline, only under what the "
+                     "zoomed-out map (Topo250) shows, as the builders before version 4 did: an island or a rock "
+                     "in the ocean that Topo250 leaves out may be missing from it, and so from the photos.")
+    if notes:
+        notes.append("Running the topo command again first puts that right.")
+    return mask, " ".join(notes) or None
 
 
 def in_mask(mask, z, x, y):
@@ -1220,6 +1266,7 @@ def build(a, src, pool, outdir, islands, mask=None):
             return encode_tile(img, a.colors)
 
     have = None  # the tiles with map in them at the zoom before: only their children are looked at
+    wide = False  # Topo50 has been looked for over the whole outline (WIDE)
     lost = []  # (z, x, y, why): tiles that wouldn't come
     total_bytes = 0
     started = time.time()
@@ -1232,9 +1279,30 @@ def build(a, src, pool, outdir, islands, mask=None):
             layer, name = LAYER_TOPO250, "Topo250"
         if have is None:
             todo = list(start_tiles(z))
+            wide = wide or layer == LAYER_TOPO50
         else:
             todo = [(2 * x + dx, 2 * y + dy) for (x, y) in have for dx in (0, 1) for dy in (0, 1)
                     if tile_touches_area(2 * x + dx, 2 * y + dy, z)]
+            if layer == LAYER_TOPO50 and z == a.topo50_from:
+                # Where Topo50 takes over from Topo250, every tile of the outline is looked at, not only those
+                # under Topo250's tiles with map: an island or a rock in the ocean that the zoomed-out map leaves
+                # out (or whose square on it is plain sea, between two grid lines) is on Topo50 all the same.
+                # LINZ has only ever been asked for tiles near the map, so the one farthest out is asked for
+                # first: if LINZ won't answer for it, this run looks where it always did, and says so.
+                everywhere = list(start_tiles(z))
+                more = set(everywhere).difference(todo)
+                wide = True
+                if more and not a.synthetic:
+                    mx = sum(t[0] for t in todo) / max(1, len(todo))
+                    my = sum(t[1] for t in todo) / max(1, len(todo))
+                    far = max(sorted(more), key=lambda t: (t[0] - mx) ** 2 + (t[1] - my) ** 2)
+                    if not src.answers(layer, z, far[0], far[1]):
+                        wide = False
+                        say("LINZ doesn't answer for a Topo50 tile well away from the map (zoom %d, %d/%d): Topo50 "
+                            "is looked for only under the zoomed-out map's tiles this time, as the earlier "
+                            "builders did. Another run tries the whole outline again." % (z, far[0], far[1]))
+                if wide:
+                    todo = everywhere
         if mask:
             inside = len(todo)
             todo = [t for t in todo if in_mask(mask, z, t[0], t[1])]
@@ -1297,18 +1365,18 @@ def build(a, src, pool, outdir, islands, mask=None):
             " (%d of them finished before)" % kept if kept else ""))
         if len(card.missed) > missed:
             whole = False  # and the zooms after it wait too: the T-Deck shouldn't find a gap
-        elif zdir != final and whole and os.path.isdir(zdir):
-            why = publish(zdir, final, net.nap)
+        elif zdir != final and os.path.isdir(zdir):
+            why = publish(zdir, final, net.nap) if whole else None
             if why:
                 whole = False
                 card.unnamed = (zdir, why)
                 say("  The folder %s couldn't be given its name, %s (%s). Carrying on: the next run names it."
                     % (zdir, os.path.basename(final), why))
-        elif zdir != final:
-            whole = False
+        elif zdir != final and maybe:
+            whole = False  # none of this zoom's tiles came: the zooms after it wait for it
         have = now | maybe
-        if not have:
-            break
+        if not have and (layer != LAYER_TOPO250 or a.max_zoom < a.topo50_from):
+            break  # nothing here to look under (but where Topo250 has nothing, Topo50 is still looked at)
     if not card.missed and not card.unnamed:  # with the map itself not all there, the next run writes this
         try:
             with open(os.path.join(outdir, "info.txt"), "w") as f:
@@ -1323,6 +1391,9 @@ def build(a, src, pool, outdir, islands, mask=None):
                     f.write("Topo250 and Topo50%s\n" % part)
                     f.write("Sourced from Toitu Te Whenua LINZ, CC BY 4.0\n")
                     f.write("zoom %d-%d, Topo50 from %d\n" % (a.min_zoom, a.max_zoom, a.topo50_from))
+                    if wide:
+                        f.write(WIDE + "\n")
+                f.write("map builder %s\n" % VERSION)
         except OSError as e:
             card.missed.append(os.path.join(outdir, "info.txt"))
             card.why = e.strerror or str(e)
