@@ -31,13 +31,19 @@ the last lines say if any are missing. A write the card doesn't take is tried ag
 doesn't stop the download, and the next run writes what's missing from the tiles on the PC. --verify also reads
 back every finished block on the card and makes a damaged one again.
 
-A standard Basemaps key allows 1,000,000 tiles a month, so an aerial run stops after asking 950,000 times
-(--max-fetch): run it again the next month and it carries on. LINZ data is CC BY 4.0: the T-Deck's map shows
-"LINZ CC BY 4.0".
+The aerial photos keep to where the finished topo map in --out has something, so build the topo maps first:
+LINZ's imagery covers the sea around the islands too, most of the tiles inside their outlines, and the topo map's
+tiles are the land, the coast and what's marked in the water (--with-sea takes the whole outline). A standard
+Basemaps key allows 1,000,000 tiles a month, so the aerial runs stop once LINZ has been asked 950,000 times in the
+calendar month (--max-fetch; the count is kept beside the tiles, over every run): run it again the next month and
+it carries on. A zoom is made in a folder named <zoom>.part and gets its name when it's all there, so the T-Deck
+only ever finds whole zooms, and enlarges the closest one meanwhile. LINZ data is CC BY 4.0: the T-Deck's map
+shows "LINZ CC BY 4.0".
 
 --synthetic makes a small fake pack (no download) for testing the firmware and the format.
 """
 import argparse
+import calendar
 import errno
 import getpass
 import hashlib
@@ -61,7 +67,8 @@ try:
 except ImportError:
     sys.exit("This needs Pillow: python -m pip install pillow")
 
-VERSION = "2"
+VERSION = "3"
+RECIPE = "kd2"  # how tiles are packed, in every block's mark: a new one makes every block on every card again
 LAYER_TOPO50 = 50767
 LAYER_TOPO250 = 50798
 HOSTS = "abcd"  # the LINZ Data Service's tile servers, tiles-a to tiles-d: any of them has any tile
@@ -91,7 +98,9 @@ BUSY_LIMIT = 900  # seconds of nothing but "too many requests": stop
 BUSY_WAIT = (5, 300)  # seconds to wait when told "too many requests": at least, at most (LINZ may say how long)
 CARD_WAITS = (2, 5, 10, 20)  # seconds between tries at writing a block the card didn't take
 CARD_LOOK = 600  # seconds between tries of a card that has stopped taking writes, while the download goes on
+NAME_WAITS = (0.2, 0.5, 1.0, 2.0, 5.0)  # seconds between tries at giving a finished zoom's folder its name
 PROBE = (175.28, -37.79)  # Hamilton: every map has a tile here, so one that won't come means LINZ or the key
+MASK_ZOOM = 13  # the aerial photos keep to the topo map's tiles at this zoom (3.8 km squares) and the zooms before
 
 # The North Island and its islands, generously; the line through Cook Strait is the South Island's edge too
 NORTH_ISLAND = [
@@ -449,15 +458,93 @@ class Net:
             raise self.halt(Halt(msg))
 
 
+class Month:
+    """How many times LINZ Basemaps has been asked this calendar month from this computer. It's kept beside the
+    tiles, so the month's allowance (--max-fetch) holds over every run in the month, not each one by itself. A new
+    month begins when it has both by this computer's clock and in UTC: LINZ doesn't say which its months go by."""
+
+    def __init__(self, cache, fmt):
+        self.path = os.path.join(cache, "basemaps-asked.txt")
+        self.tiles = os.path.join(cache, "aerial-" + fmt)
+        self.lock = threading.Lock()
+        self.key = None  # the month, "2026-12", once the count has been read
+        self.before = 0  # asked this month before this run
+        self.saved = 0  # this run's requests when the count was last written
+
+    @staticmethod
+    def now():
+        return min(time.strftime("%Y-%m"), time.strftime("%Y-%m", time.gmtime()))
+
+    def load(self):
+        key = self.now()
+        before = None
+        try:
+            with open(self.path) as f:
+                k, n = f.read().split()[:2]
+            before = int(n) if k == key else 0
+        except (OSError, ValueError):
+            pass
+        if before is None:  # no count yet (an earlier version fetched them): every tile kept this month was asked for
+            if os.path.isdir(self.tiles):
+                say("  Counting the aerial tiles fetched this month (once)...")
+            before = self.kept_since(key)
+            if before:
+                say("  %d aerial tiles on this computer were fetched this month: they count towards the month's "
+                    "allowance" % before)
+        self.key, self.before = key, before
+
+    def kept_since(self, key):
+        """The aerial tiles kept since the month began (by whichever clock it began first)"""
+        y, m = (int(v) for v in key.split("-"))
+        start = min(time.mktime((y, m, 1, 0, 0, 0, 0, 0, -1)), calendar.timegm((y, m, 1, 0, 0, 0)))
+        n = 0
+        todo = [self.tiles]
+        while todo:
+            try:
+                with os.scandir(todo.pop()) as entries:
+                    for e in entries:
+                        if e.is_dir(follow_symlinks=False):
+                            todo.append(e.path)
+                        elif not e.name.endswith(".tmp") and e.stat().st_mtime >= start:
+                            n += 1
+            except OSError:
+                pass
+        return n
+
+    def total(self, asked):
+        """Asked this month, counting this run's requests so far"""
+        with self.lock:
+            if self.key is None:
+                self.load()
+            key = self.now()
+            if key != self.key:  # a new month began while this ran
+                self.key, self.before = key, -asked
+            return self.before + asked
+
+    def save(self, asked):
+        with self.lock:
+            if self.key is None:  # nothing was asked for
+                return
+            self.saved = asked
+            tmp = "%s.%d.tmp" % (self.path, os.getpid())
+            try:
+                with open(tmp, "w") as f:
+                    f.write("%s %d\n" % (self.key, self.before + asked))
+                os.replace(tmp, self.path)
+            except OSError:
+                pass  # the count is a courtesy to LINZ; the tiles don't depend on it
+
+
 class Source:
     """Where the tiles come from: the PC (kept from earlier), LINZ, or made up (--synthetic)"""
 
-    def __init__(self, key, cache, net, synthetic, limit=0, aerial_fmt="webp"):
+    def __init__(self, key, cache, net, synthetic, limit=0, aerial_fmt="webp", month=None):
         self.key = key
         self.cache = cache
         self.net = net
         self.synthetic = synthetic
-        self.limit = limit  # requests to LINZ in this run (0: no limit); tiles from the PC don't count
+        self.limit = limit  # the most requests to LINZ (0: no limit); tiles from the PC don't count
+        self.month = month  # the aerial photos: the limit is for the calendar month; without it, for this run
         self.aerial_fmt = aerial_fmt
         self.local = threading.local()
         self.once = threading.Lock()
@@ -616,21 +703,29 @@ class Source:
                                          "or name another with --cache." % (self.cache, e.strerror or e)))
             # this tile goes into the map all the same; it just isn't kept, so another run would ask for it again
 
+    def asked(self):
+        """The requests that count against --max-fetch"""
+        return self.month.total(self.net.asked) if self.month else self.net.asked
+
     def download(self, layer, z, x, y):
         """Ask LINZ for a tile: its picture, or None where LINZ has nothing. Raises Failed when it won't come."""
         net = self.net
+        if self.limit and self.asked() >= self.limit:
+            raise net.halt(FetchLimit())
         self.ready(layer, z)
         first = (x + y) % len(HOSTS)
         n = bad = 0
         nothing = False
         why = "no answer"
         while bad < TRIES:
-            if self.limit and net.asked >= self.limit:
+            if self.limit and self.asked() >= self.limit:
                 raise net.halt(FetchLimit())
             host = net.pick(first + n) if layer != AERIAL else None
             url, path = self.where(layer, z, x, y, host)
             net.turn(again=n > 0)
             n += 1
+            if self.month and net.asked - self.month.saved >= 200:
+                self.month.save(net.asked)
             try:
                 status, body, after = self.ask(url)
             except Exception as e:
@@ -803,6 +898,118 @@ def read_block(path, z, fmt, cx, cy, sig, deep=False):
         return None
 
 
+def pack_tiles(root, top, unfinished=None):
+    """{zoom: set of (x, y)} of the tiles in a pack on the card, for its zooms up to top. The names of the blocks
+    without a finished block's mark are added to unfinished, when that's a list."""
+    got = {}
+    for name in os.listdir(root):
+        if not name.isdigit() or int(name) > top:
+            continue
+        z = int(name)
+        tiles = got.setdefault(z, set())
+        for f in os.listdir(os.path.join(root, name)):
+            m = re.match(r"(\d+)_(\d+)\.tdp$", f)
+            if not m:
+                continue
+            cx, cy = int(m.group(1)), int(m.group(2))
+            with open(os.path.join(root, name, f), "rb") as fh:
+                head = fh.read(HDR + INDEX)
+            if len(head) != HDR + INDEX or head[:4] != b"TDPK":
+                raise OSError("%s isn't a whole block" % f)
+            if unfinished is not None and head[16:24] == NOSIG:
+                unfinished.append("%s/%s" % (name, f))
+            ents = struct.unpack_from("<%dI" % (2 * BLOCK * BLOCK), head, HDR)
+            for e in range(BLOCK * BLOCK):
+                if ents[2 * e + 1]:
+                    tiles.add((cx * BLOCK + e % BLOCK, cy * BLOCK + e // BLOCK))
+    return got
+
+
+def topo_info(root):
+    """What the finished topo map in root says of itself: (what it covers: "both", "north", "south", "part" for a
+    --bbox pack, or None when it doesn't say; its closest zoom, or None). None when there's no finished topo map
+    there. That's its info.txt, which a run writes last, when everything is on the card: it tells of the last run
+    that finished, whatever a later one that was stopped has added since."""
+    try:
+        with open(os.path.join(root, "info.txt"), errors="replace") as f:
+            text = f.read(4000)
+    except OSError:
+        return None
+    first = text.split("\n", 1)[0]
+    covers = None
+    for name, words in (("part", "Part map"),) + tuple((k, v[1]) for k, v in sorted(ISLANDS.items())):
+        if words in first:
+            covers = name
+            break
+    m = re.search(r"zoom (\d+)-(\d+)", text)
+    return covers, int(m.group(2)) if m else None
+
+
+def topo_mask(out, want, part):
+    """Where the finished topo map in out has something, for the aerial photos to keep to: ({zoom: tiles} up to
+    MASK_ZOOM, None or a word of warning), or (None, why there's nothing to keep to). LINZ's imagery covers the sea
+    around the islands too, most of the tiles inside their outlines; the topo map's sea is one flat colour, which
+    the topo pack leaves out, so its tiles are the land, the coast and what's marked in the water. The topo map has
+    to be finished for what the photos are of (want: --islands; part: a --bbox run, which may be anywhere): half a
+    topo map would quietly make half a photo map."""
+    root = os.path.join(out, "maps", "topo")
+    info = topo_info(root)
+    if info is None:
+        return None, "There's no finished topo map in %s." % root
+    covers, top = info
+    if covers == "part" and not part:
+        return None, "The topo map in %s is only a part of the country (made with --bbox)." % root
+    if covers in ("north", "south") and covers != want and not part:
+        return None, "The finished topo map in %s is the %s only (--islands %s keeps to it)." % (
+            root, ISLANDS[covers][1], covers)
+    unfinished = []
+    try:
+        mask = pack_tiles(root, min(MASK_ZOOM, top or MASK_ZOOM), unfinished)
+    except OSError as e:
+        return None, "The topo map in %s can't be read (%s)." % (root, e.strerror or e)
+    if not any(mask.values()):
+        return None, "The topo map in %s has no tiles up to zoom %d." % (root, MASK_ZOOM)
+    if unfinished:
+        return mask, ("%s of that topo map %s finished (tiles that wouldn't come from LINZ, or an older builder "
+                      "made %s): where a topo tile is missing, so are the photos under it. Running the topo command "
+                      "again first puts that right." % (
+                          plural(len(unfinished), "block"), "isn't" if len(unfinished) == 1 else "aren't",
+                          "it" if len(unfinished) == 1 else "them"))
+    return mask, None
+
+
+def in_mask(mask, z, x, y):
+    """Is this tile where the topo map has something? Above the mask's top zoom its ancestor there answers; at a
+    zoom the topo map doesn't have, everything is."""
+    top = max(mask)
+    if z > top:
+        x >>= z - top
+        y >>= z - top
+        z = top
+    tiles = mask.get(z)
+    return tiles is None or (x, y) in tiles
+
+
+_rename = os.rename
+
+
+def publish(part, final, nap=time.sleep):
+    """A zoom is made in a folder named <zoom>.part, which the T-Deck doesn't look in, and gets its name when it's
+    all there. So the T-Deck only ever finds whole zooms, and enlarges the closest one it has, however often the
+    download stops and starts (an aerial run stops at the month's allowance by design). Returns None, or why the
+    folder couldn't be renamed."""
+    why = None
+    for wait in tuple(NAME_WAITS) + (None,):  # Windows: a virus scanner may have a new file in it open for a moment
+        try:
+            _rename(part, final)
+            return None
+        except OSError as e:
+            why = e.strerror or str(e)
+            if wait is not None:
+                nap(wait)
+    return why
+
+
 def write_block(zdir, z, cx, cy, items, fmt, sig=NOSIG, nap=time.sleep, waits=None):
     """One file: block (cx, cy)'s tiles, items {(x, y): bytes}. The header carries the block's mark (NOSIG: not
     finished) and a checksum of the rest. It's written beside the old file, pushed all the way to the card, then put
@@ -856,6 +1063,7 @@ class Card:
         self.look_at = 0.0  # when it's next tried, once it has stopped taking them
         self.why = ""
         self.missed = []  # the files that should be on it and aren't
+        self.unnamed = None  # (the first zoom folder that couldn't be given its name, why)
 
     def write(self, zdir, z, cx, cy, items, fmt, sig, nap):
         """Write a block: True if it's on the card"""
@@ -992,20 +1200,21 @@ def free_text(path):
         return "free space unknown"
 
 
-def build(a, src, pool, outdir, islands):
-    """The whole pack, zoom by zoom, block by block. Returns the tiles that wouldn't come, and the card (with the
-    files it wouldn't take)."""
+def build(a, src, pool, outdir, islands, mask=None):
+    """The whole pack, zoom by zoom, block by block; mask: only where these tiles are (topo_mask). Returns the tiles
+    that wouldn't come, and the card (with the files it wouldn't take)."""
     net = src.net
     card = Card()
+    whole = True  # every zoom so far is all there, under its own name
     if a.aerial:
         fmt = FMT_JPEG
-        recipe = "kd%s|aerial|%s|q%d" % (VERSION, "made" if a.synthetic else src.aerial_fmt, a.quality)
+        recipe = "%s|aerial|%s|q%d" % (RECIPE, "made" if a.synthetic else src.aerial_fmt, a.quality)
 
         def pack(img):
             return encode_jpeg(img, a.quality)
     else:
         fmt = FMT_PALETTE
-        recipe = "kd%s|topo|%s|c%d" % (VERSION, "made" if a.synthetic else "linz", a.colors)
+        recipe = "%s|topo|%s|c%d" % (RECIPE, "made" if a.synthetic else "linz", a.colors)
 
         def pack(img):
             return encode_tile(img, a.colors)
@@ -1026,11 +1235,19 @@ def build(a, src, pool, outdir, islands):
         else:
             todo = [(2 * x + dx, 2 * y + dy) for (x, y) in have for dx in (0, 1) for dy in (0, 1)
                     if tile_touches_area(2 * x + dx, 2 * y + dy, z)]
+        if mask:
+            inside = len(todo)
+            todo = [t for t in todo if in_mask(mask, z, t[0], t[1])]
+            if inside and not todo and have is None:
+                raise Halt("The topo map on the card has nothing where these photos would be, so there's nothing "
+                           "to fetch. (--with-sea fetches them all the same.)")
         say("zoom %d (%s): %s to look at" % (z, name, plural(len(todo), "tile")))
         blocks = {}
         for x, y in todo:
             blocks.setdefault((x // BLOCK, y // BLOCK), []).append((x, y))
-        zdir = os.path.join(outdir, str(z))
+        final = os.path.join(outdir, str(z))
+        zdir = final if os.path.isdir(final) else final + ".part"  # see publish()
+        missed = len(card.missed)
         try:
             for leftover in os.listdir(zdir):
                 if leftover.endswith(".part"):  # a write that a stop or a crash cut short
@@ -1078,10 +1295,21 @@ def build(a, src, pool, outdir, islands):
         say("  %s with map, %.1f MB, %s%s" % (
             plural(len(now), "tile"), size / 1e6, plural(files, "file"),
             " (%d of them finished before)" % kept if kept else ""))
+        if len(card.missed) > missed:
+            whole = False  # and the zooms after it wait too: the T-Deck shouldn't find a gap
+        elif zdir != final and whole and os.path.isdir(zdir):
+            why = publish(zdir, final, net.nap)
+            if why:
+                whole = False
+                card.unnamed = (zdir, why)
+                say("  The folder %s couldn't be given its name, %s (%s). Carrying on: the next run names it."
+                    % (zdir, os.path.basename(final), why))
+        elif zdir != final:
+            whole = False
         have = now | maybe
         if not have:
             break
-    if not card.missed:  # with the map itself not all on the card, the next run writes this
+    if not card.missed and not card.unnamed:  # with the map itself not all there, the next run writes this
         try:
             with open(os.path.join(outdir, "info.txt"), "w") as f:
                 # The first line is what the T-Deck's Settings shows (24 characters)
@@ -1103,8 +1331,9 @@ def build(a, src, pool, outdir, islands):
         asked = ". LINZ was asked %d times" % net.asked
         if net.again:
             asked += " (%d of them a second or later try)" % net.again
-    say("%s: %.0f MB in %s, %s%s" % ("Done" if not lost and not card.missed else "Finished, but not complete",
-                                      total_bytes / 1e6, outdir, how_long(time.time() - started), asked))
+    say("%s: %.0f MB in %s, %s%s" % (
+        "Done" if not lost and not card.missed and not card.unnamed else "Finished, but not complete",
+        total_bytes / 1e6, outdir, how_long(time.time() - started), asked))
     return lost, card
 
 
@@ -1125,8 +1354,11 @@ def main(argv=None):
     ap.add_argument("--aerial", action="store_true", help="the aerial photos (LINZ Basemaps) instead of the topo maps")
     ap.add_argument("--quality", type=int, default=75, help="the aerial photos' JPEG quality")
     ap.add_argument("--max-fetch", type=int, default=None,
-                    help="stop after asking LINZ this many times (aerial: 950000, under a standard key's "
-                         "1,000,000 a month; topo: no limit; 0: no limit)")
+                    help="the most times LINZ is asked. Aerial: in the calendar month, over every run (950000, "
+                         "under a standard key's 1,000,000 a month). Topo: in this run (no limit). 0: no limit")
+    ap.add_argument("--with-sea", action="store_true",
+                    help="aerial: the photos for the whole outline, open sea too (about four times the tiles), "
+                         "and not only where the finished topo map in --out has something")
     ap.add_argument("--islands", choices=sorted(ISLANDS), default="both",
                     help="both (the default), north or south; Stewart Island comes with the South Island")
     ap.add_argument("--bbox", help="only lon0,lat0,lon1,lat1 (a smaller pack, or a test)")
@@ -1145,8 +1377,8 @@ def main(argv=None):
         ap.error("--workers and --rate must be more than 0")
 
     net = Net(a.rate or (12.0 if a.aerial else 8.0))
-    pool = None
-    code = 0
+    pool = month = None
+    limit = code = 0
     if hasattr(signal, "SIGBREAK") and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGBREAK, signal.default_int_handler)  # Windows: Ctrl+Break stops it as Ctrl+C does
     try:
@@ -1171,8 +1403,27 @@ def main(argv=None):
             aerial_fmt = "webp" if features.check("webp") else "jpeg"
         except Exception:
             aerial_fmt = "jpeg"
-        src = Source(key, a.cache, net, a.synthetic, limit, aerial_fmt)
+        if a.aerial and not a.synthetic:
+            month = Month(a.cache, aerial_fmt)
+        src = Source(key, a.cache, net, a.synthetic, limit, aerial_fmt, month)
         outdir = os.path.join(a.out, "maps", AERIAL if a.aerial else "topo")
+        mask = None
+        if a.aerial and not a.with_sea:
+            topo = os.path.join(a.out, "maps", "topo")
+            mask, note = topo_mask(a.out, a.islands, bool(a.bbox))
+            if mask:
+                say("Photos are fetched only where the topo map in %s has something, so the open sea is left out "
+                    "(--with-sea takes it too)." % topo)
+                if note:
+                    say(note)
+            elif not a.synthetic and not a.bbox:
+                raise Halt(
+                    "The aerial photos keep to where the topo map has something: LINZ's imagery covers the sea "
+                    "around the islands too, and that's most of the tiles inside their outlines. %s Build the "
+                    "topo maps there first (the same command without --aerial, until it says Done), or add "
+                    "--with-sea to take the photos for the whole outline, sea and all." % note)
+            elif not a.synthetic:
+                say("%s The photos for all of this part are fetched, any sea in it too." % note)
         try:
             os.makedirs(outdir, exist_ok=True)
         except OSError as e:
@@ -1187,7 +1438,7 @@ def main(argv=None):
                 % (a.cache, free_text(a.cache), net.rate))
             stay_awake()
         pool = ThreadPoolExecutor(max_workers=a.workers)
-        lost, card = build(a, src, pool, outdir, islands)
+        lost, card = build(a, src, pool, outdir, islands, mask)
         if card.missed:
             say("%s of the map %s on the card (the last: %s: %s). Everything downloaded is kept on the PC. Check "
                 "the card is in, has room and isn't damaged (Windows: chkdsk on its drive with /f, or format it "
@@ -1195,6 +1446,12 @@ def main(argv=None):
                 "for nothing it has. Or give --out a folder on the PC, and copy its maps folder to the card "
                 "afterwards." % (plural(len(card.missed), "file"), "isn't" if len(card.missed) == 1 else "aren't",
                                  card.missed[-1], card.why))
+            code = 4
+        elif card.unnamed:
+            say("The map is on the card, but the folder %s (and any zoom after it) still has its .part name, which "
+                "the T-Deck doesn't read: it couldn't be renamed (%s). Close anything that has it open (a window, a "
+                "command prompt in it) and run the same command again: it only gives the folders their names."
+                % card.unnamed)
             code = 4
         if lost:
             z, x, y, why = lost[-1]
@@ -1208,14 +1465,22 @@ def main(argv=None):
             "run the same command again and it carries on.")
         code = 130
     except FetchLimit:
-        say("Stopped after asking LINZ %d times (--max-fetch): a standard Basemaps key allows 1,000,000 a month. "
-            "Everything so far is kept: run it again next month and it carries on." % net.asked)
+        if month:
+            say("Stopped: LINZ Basemaps has been asked %d times this month from this computer, and --max-fetch is "
+                "%d (a standard key allows 1,000,000 a month). Everything so far is kept: run it again next month "
+                "and it carries on. A developer key (ask basemaps@linz.govt.nz) has no monthly limit: with one, "
+                "add --max-fetch 0." % (month.total(net.asked), limit))
+        else:
+            say("Stopped after asking LINZ %d times (--max-fetch). Everything so far is kept: run it again and it "
+                "carries on." % net.asked)
         code = 2
     except (Halt, Stopped) as e:
         net.stop.set()
         say("\n" + str(net.reason if isinstance(e, Stopped) and net.reason else e or "Stopped."))
         code = 1
     finally:
+        if month:
+            month.save(net.asked)
         if pool:
             try:
                 try:

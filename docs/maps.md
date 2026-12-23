@@ -67,6 +67,14 @@ own computer (no real request is made).
 
 ## Build the aerial photos (as well, if you like)
 
+Build the topo maps first: the photos keep to where the finished topo map on the card has something. LINZ's
+imagery covers the sea around the islands as well as the land, and the sea is most of the tiles inside the islands'
+outlines (three in four for the North Island); on the topo map open sea is one flat colour, which the topo pack
+leaves out, so its tiles at zoom 13 (3.8 km squares) are the land, the coast and what's marked in the water, and
+the photos are fetched under those. `--with-sea` takes the photos for the whole outline all the same. The topo
+map has to be a finished one (the run said Done) for the islands the photos are of: without it in `--out`, a
+whole-island photo run says so and doesn't start, since half a topo map would quietly make half a photo map.
+
 The photos come from LINZ Basemaps, with a Basemaps API key (free; a different key from the topo one). A standard
 key needs no sign-up: open basemaps.linz.govt.nz, and the key is the `api=` part of any tile link it gives you (the
 script takes the whole link too). It lasts 90 days, then the site gives you a new one. A developer key (ask
@@ -78,19 +86,29 @@ python3 tools/mappack/build_mappack.py --aerial --out E:\
 
 - The pack goes in `maps/aerial/`, beside the topo maps, with the same islands (`--islands`) and zooms (8 to 15).
 - A standard key allows 1,000 tiles a minute and 1,000,000 a month. The script asks for no more than 12 a second
-  (`--rate`), 720 a minute. Both islands to zoom 15 are roughly 450,000 tiles, about 11 hours, so one run fits a
-  month. It stops after asking LINZ 950,000 times in one run (`--max-fetch`, 0 for no limit with a developer
-  key); run it again the next month and it carries on.
+  (`--rate`), 720 a minute. Both islands to zoom 15 are roughly 450,000 tiles, about 11 hours, so they fit a
+  month. It stops once LINZ has been asked 950,000 times in the calendar month (`--max-fetch`, 0 for no limit with
+  a developer key): the count is kept beside the downloaded tiles (`basemaps-asked.txt`) and holds over every run
+  from this computer, so starting it again the same month asks for nothing more. Run it again the next month and
+  it carries on (for the count a month begins when it has in UTC as well: in New Zealand, the afternoon of the
+  1st). One photo download at a time: both limits are the key's.
 - Expect roughly 8 GB on the card for both islands (about 3 GB for the North Island): with the topo maps, a 32 GB
   card. The tiles are JPEG (`--quality`, 75 by default); downloaded ones are kept in `~/.tdeck-tiles`
   (roughly 10 GB more).
-- Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`, over two
-  months on a standard key. Past zoom 15 the T-Deck magnifies the photos it has, as it does the topo maps.
+- Zoom 16 (about 1.9 m a pixel) is roughly four times zoom 15's tiles and space: `--max-zoom 16`. The North
+  Island's zoom 16 alone is roughly 550,000 to 600,000 tiles, 13 to 14 hours and about 10 GB; both islands take
+  two months on a standard key. Each zoom's first line says how many tiles it is before any are fetched. Past the
+  closest zoom it has, the T-Deck magnifies the photos, as it does the topo maps.
+- A zoom is made in a folder named `<zoom>.part`, which the T-Deck doesn't look in, and gets its name when it's
+  all there (the topo maps' too). So a run that stops partway, as a photo run does at the month's allowance,
+  leaves a card that works: the T-Deck finds whole zooms only and enlarges the closest one it has. If a folder
+  can't be renamed (something has it open), the run says so, and running it again names it.
 
 ## How it is stored
 
-`maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`): each file holds a block of 64 x 64 Web Mercator
-tiles, so no file gets near FAT32's 4 GB limit and the card never holds hundreds of thousands of small files. A file
+`maps/topo/<zoom>/<x/64>_<y/64>.tdp` (and `maps/aerial/...`; `<zoom>.part` while that zoom is being made): each
+file holds a block of 64 x 64 Web Mercator tiles, so no file gets near FAT32's 4 GB limit and the card never holds
+hundreds of thousands of small files. A file
 starts with a 32-byte header: `TDPK`, a version, the zoom, the tiles' format and the block, then (for the builder,
 the T-Deck doesn't read them) the builder's mark of a finished block at byte 16, a CRC-32 of everything after the
 header at 24 and the number of tiles at 28. The mark is a hash of what the block was made from: the map, how it's

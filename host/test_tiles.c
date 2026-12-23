@@ -171,6 +171,14 @@ int main(void)
 	px = tiles_get(15, TX, TY, &empty);
 	CHECK(px && near(px[64 * 256 + 64], 200, 40, 40) && px[64 * 256 + 64] != tp[10 * 256 + 10]);
 
+	// A zoom the builder is still making is in a folder named <zoom>.part: not looked in, so the pack's closest
+	// zoom stays the last whole one (tools/mappack/build_mappack.py, publish)
+	snprintf(p, sizeof(p), "%s/maps/aerial/16.part", root);
+	mkdir(p, 0755);
+	CHECK(tiles_open(root));
+	CHECK(tiles_layer_zmin(TILES_AERIAL) == 15 && tiles_layer_zmax(TILES_AERIAL) == 15);
+	snprintf(p, sizeof(p), "%s/maps/aerial", root);
+
 	// A broken photo: no tile, and no crash
 	unsigned char bad[64];
 	memcpy(bad, quad_jpeg, sizeof(bad));
